@@ -1,36 +1,27 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# garhyan-bib
 
-## Getting Started
+Bib (bib.garhyan.com): a free citation generator with no ads, no account and no paywall.
 
-First, run the development server:
+## What it does
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+- Paste a link, DOI, ISBN, PubMed or PMC ID, arXiv ID, or search by title. Paste several lines to cite them all at once.
+- 50+ source types (everything CSL supports, plus presets like press releases, government publications, TV episodes, emails and pre-formatted citations).
+- 10,000+ citation styles from the Citation Style Language repository, including APA 6 and 7, MLA 8 and 9, Chicago 17 and 18, Turabian, Harvard, IEEE, AMA, Vancouver, ACS, CSE and every journal style.
+- In-text citations (parenthetical, narrative, footnotes) with page numbers and other locators.
+- Projects saved in the browser with no time limit, plus a transfer link and a backup file to move them between devices.
+- Export to Word, Google Docs, RTF, HTML, plain text, BibTeX, BibLaTeX, RIS and CSL-JSON; import BibTeX, RIS, CSL-JSON, PubMed NBIB and lists of links or IDs.
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Layout
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+| Path | What |
+| --- | --- |
+| `src/components` | The interface |
+| `src/lib/text` | Identifier detection, name and date parsing, title and sentence case, cleanup, duplicate detection |
+| `src/lib/lookup`, `src/app/api/lookup` | Metadata lookup (Crossref, DataCite, Open Library, Google Books, NCBI, arXiv, page metadata) |
+| `src/lib/cite`, `src/app/api/style` | citeproc-js engine, style loading and search |
+| `src/lib/formats` | Import and export |
+| `public/csl` | Bundled styles, all locales and the style index |
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Hosting
 
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Vercel project `garhyan-bib` (team arnay1), repo ArnayG/garhyan-bib. DNS for `bib.garhyan.com` is a Cloudflare CNAME (DNS only) to `cname.vercel-dns.com`.

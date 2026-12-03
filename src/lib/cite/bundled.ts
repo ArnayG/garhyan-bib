@@ -1,0 +1,55 @@
+/**
+ * Styles shipped as static files in public/csl/styles (loaded from
+ * /csl/styles/<id>.csl, no API round trip). Dependent styles listed here
+ * (Turabian) are stored already resolved against their parent.
+ * Keep in sync with the directory; a test checks it.
+ */
+export const BUNDLED_STYLE_IDS = [
+  "acm-sig-proceedings",
+  "american-anthropological-association",
+  "american-chemical-society",
+  "american-institute-of-physics",
+  "american-medical-association",
+  "american-physics-society",
+  "american-political-science-association",
+  "american-sociological-association",
+  "apa-6th-edition",
+  "apa",
+  "associacao-brasileira-de-normas-tecnicas",
+  "association-for-computing-machinery",
+  "bluebook-law-review",
+  "bmj",
+  "cell",
+  "chicago-author-date-17th-edition",
+  "chicago-author-date",
+  "chicago-notes-bibliography-17th-edition",
+  "chicago-notes-bibliography-subsequent-author-title-17th-edition",
+  "chicago-notes-bibliography",
+  "chicago-shortened-notes-bibliography",
+  "cse-citation-name",
+  "cse-citation-sequence",
+  "cse-name-year",
+  "din-1505-2",
+  "elsevier-harvard",
+  "elsevier-vancouver",
+  "harvard-anglia-ruskin-university",
+  "harvard-cite-them-right",
+  "ieee",
+  "iso690-author-date-en",
+  "iso690-numeric-en",
+  "modern-language-association-8th-edition",
+  "modern-language-association",
+  "nature",
+  "nlm-citation-sequence",
+  "oscola",
+  "pnas",
+  "science",
+  "society-of-biblical-literature-fullnote-bibliography",
+  "springer-basic-author-date",
+  "springer-basic-brackets",
+  "the-lancet",
+  "turabian-author-date",
+  "turabian-notes-bibliography",
+] as const;
+
+export const BUNDLED_STYLES: ReadonlySet<string> = new Set(BUNDLED_STYLE_IDS);

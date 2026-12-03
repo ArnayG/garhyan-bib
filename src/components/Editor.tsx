@@ -1,0 +1,412 @@
+"use client";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { CiteEngine } from "@/lib/cite/engine";
+import { COMMON_KEYS, PREFORMATTED_KEY, ROLE_LABELS, TYPES, typeDef, typeDefFor, type FieldDef, type TypeDef } from "@/lib/fields";
+import { dateToInput, inputToDate } from "@/lib/text/dates";
+import { itemWarnings } from "@/lib/text/clean";
+import type { CslDate, CslItem, CslName } from "@/lib/types";
+
+type NameRow = { key: number; role: string; org: boolean; given: string; family: string; literal: string; extra: CslName };
+
+const NAME_KEYS = Object.keys(ROLE_LABELS);
+let rowKey = 0;
+
+function toRows(item: CslItem): NameRow[] {
+  const rows: NameRow[] = [];
+  for (const role of NAME_KEYS) {
+    const list = item[role] as CslName[] | undefined;
+    if (!Array.isArray(list)) continue;
+    for (const n of list) {
+      const family = [n["non-dropping-particle"], n.family].filter(Boolean).join(" ");
+      const given = [n.given, n["dropping-particle"]].filter(Boolean).join(" ");
+      rows.push({
+        key: rowKey++,
+        role,
+        org: !!n.literal && !n.family,
+        given,
+        family: family + (n.suffix ? `, ${n.suffix}` : ""),
+        literal: n.literal ?? "",
+        extra: n,
+      });
+    }
+  }
+  return rows;
+}
+
+const PARTICLES = /^((?:van der|van den|van de|de la|de los|von der|van|von|de|del|della|di|da|du|la|le|ten|ter|dos|das|do)\s+)/i;
+
+function rowToName(r: NameRow): CslName | null {
+  if (r.org) return r.literal.trim() ? { literal: r.literal.trim() } : null;
+  const given = r.given.trim();
+  let family = r.family.trim();
+  if (!given && !family) return null;
+  const n: CslName = {};
+  const suf = family.match(/,\s*(Jr\.?|Sr\.?|II|III|IV|V)$/i);
+  if (suf) {
+    n.suffix = suf[1];
+    family = family.slice(0, suf.index).trim();
+  }
+  const part = family.match(PARTICLES);
+  if (part && family.length > part[0].length) {
+    n["non-dropping-particle"] = part[1].trim();
+    family = family.slice(part[0].length);
+  }
+  if (family) n.family = family;
+  if (given) n.given = given;
+  if (!family && given) return { literal: given };
+  return n;
+}
+
+function applyRows(item: CslItem, rows: NameRow[]): CslItem {
+  const out: CslItem = { ...item };
+  for (const role of NAME_KEYS) delete out[role];
+  for (const r of rows) {
+    const n = rowToName(r);
+    if (!n) continue;
+    const list = (out[r.role] as CslName[] | undefined) ?? [];
+    list.push(n);
+    out[r.role] = list;
+  }
+  return out;
+}
+
+const SKIP = new Set(["id", "type", "_preformatted", "_intext", ...NAME_KEYS, "citation-key"]);
+
+const EXTRA_FIELDS: FieldDef[] = [
+  { key: "title-short", label: "Short title" },
+  { key: "container-title-short", label: "Abbreviated journal or site name" },
+  { key: "original-title", label: "Original title" },
+  { key: "language", label: "Language", hint: "e.g. en, fr" },
+  { key: "abstract", label: "Abstract", kind: "long" },
+  { key: "annote", label: "Annotation", kind: "long", hint: "Used by annotated bibliography styles" },
+  { key: "note", label: "Note" },
+];
+
+function isDateKey(key: string) {
+  return ["issued", "accessed", "original-date", "event-date", "submitted"].includes(key);
+}
+
+function today(): CslDate {
+  const d = new Date();
+  return { "date-parts": [[d.getFullYear(), d.getMonth() + 1, d.getDate()]] };
+}
+
+type Props = {
+  item: CslItem;
+  isNew: boolean;
+  styleId: string;
+  locale: string;
+  onSave: (item: CslItem) => void;
+  onCancel: () => void;
+  onDelete?: () => void;
+};
+
+export default function Editor({ item, isNew, styleId, locale, onSave, onCancel, onDelete }: Props) {
+  const [draft, setDraft] = useState<CslItem>(item);
+  const [rows, setRows] = useState<NameRow[]>(() => toRows(item));
+  const [dates, setDates] = useState<Record<string, string>>(() => {
+    const d: Record<string, string> = {};
+    for (const k of ["issued", "accessed", "original-date", "event-date", "submitted"]) d[k] = dateToInput(item[k] as CslDate | undefined);
+    return d;
+  });
+  const preformatted = typeof draft._preformatted === "string";
+  const def: TypeDef = preformatted ? typeDef("document") : typeDefFor(draft);
+
+  const full = useMemo(() => {
+    let out = applyRows(draft, rows);
+    for (const [k, v] of Object.entries(dates)) {
+      const parsed = v.trim() ? inputToDate(v) : undefined;
+      if (parsed) out[k] = parsed;
+      else delete out[k];
+    }
+    // Drop empty strings so styles don't print empty punctuation.
+    out = Object.fromEntries(Object.entries(out).filter(([, v]) => v !== "" && v !== undefined)) as CslItem;
+    return out;
+  }, [draft, rows, dates]);
+
+  // Live preview with its own engine so the main bibliography isn't touched.
+  const [preview, setPreview] = useState<{ bib: string; intext: string } | null>(null);
+  const engineRef = useRef<CiteEngine | null>(null);
+  const [engineReady, setEngineReady] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    CiteEngine.create(styleId, locale || undefined)
+      .then((e) => {
+        if (!alive) return;
+        engineRef.current = e;
+        setEngineReady((n) => n + 1);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [styleId, locale]);
+  useEffect(() => {
+    const e = engineRef.current;
+    if (!e) return;
+    try {
+      e.setItems([full]);
+      const b = e.bibliography();
+      const c = e.citation([{ id: full.id }], e.info.class === "note" ? "note" : "parenthetical");
+      setPreview({ bib: b.entries[0]?.html ?? "", intext: c.html });
+    } catch {
+      setPreview(null);
+    }
+  }, [full, engineReady]);
+
+  const warnings = preformatted ? [] : itemWarnings(full);
+  const warnedFields = new Set(warnings.map((w) => w.field));
+
+  const set = (key: string, value: string) => setDraft((d) => ({ ...d, [key]: value }));
+
+  function changeType(key: string) {
+    if (key === PREFORMATTED_KEY) {
+      setDraft((d) => ({ ...d, type: "document", _preformatted: d._preformatted ?? "" }));
+      return;
+    }
+    const t = TYPES.find((x) => x.key === key);
+    if (!t) return;
+    setDraft((d) => {
+      const next: CslItem = { ...d, type: t.type };
+      delete next._preformatted;
+      delete next._intext;
+      // Clear values left by a previous preset.
+      const old = typeDefFor(d);
+      if (old.preset) for (const k of Object.keys(old.preset)) if (next[k] === old.preset[k]) delete next[k];
+      if (t.preset) Object.assign(next, t.preset);
+      return next;
+    });
+    if (["webpage", "post-weblog", "post", "article-newspaper", "article-magazine", "motion_picture"].includes(t.type) && !dates.accessed) {
+      setDates((d) => ({ ...d, accessed: dateToInput(today()) }));
+    }
+    if (!rows.length) setRows([{ key: rowKey++, role: t.roles[0], org: false, given: "", family: "", literal: "", extra: {} }]);
+  }
+
+  const shown = new Set(def.fields.map((x) => x.key));
+  const leftovers = Object.keys(draft).filter((k) => !SKIP.has(k) && !shown.has(k) && !isDateKey(k) && !EXTRA_FIELDS.some((x) => x.key === k));
+
+  function field(fd: FieldDef) {
+    const id = `f-${fd.key}`;
+    const warned = warnedFields.has(fd.key);
+    if (fd.kind === "date" || isDateKey(fd.key)) {
+      const parsed = dates[fd.key]?.trim() ? inputToDate(dates[fd.key]) : undefined;
+      const bad = !!dates[fd.key]?.trim() && (!parsed || (!parsed["date-parts"] && !parsed.literal));
+      return (
+        <label className={`field${warned ? " warned" : ""}`} key={fd.key} htmlFor={id}>
+          <span>{fd.label}</span>
+          <div style={{ display: "flex", gap: 6 }}>
+            <input
+              id={id}
+              value={dates[fd.key] ?? ""}
+              placeholder={fd.hint ?? "YYYY-MM-DD"}
+              onChange={(e) => setDates((d) => ({ ...d, [fd.key]: e.target.value }))}
+            />
+            {fd.key === "accessed" && (
+              <button type="button" className="btn small" onClick={() => setDates((d) => ({ ...d, accessed: dateToInput(today()) }))}>
+                Today
+              </button>
+            )}
+          </div>
+          {bad && <div className="hint">Couldn&apos;t read that date. Try 2024-03-15, March 2024, or 2024.</div>}
+        </label>
+      );
+    }
+    const value = draft[fd.key];
+    const str = value === undefined || value === null ? "" : String(value);
+    return (
+      <label className={`field${warned ? " warned" : ""}`} key={fd.key} htmlFor={id}>
+        <span>{fd.label}</span>
+        {fd.kind === "long" ? (
+          <textarea id={id} value={str} onChange={(e) => set(fd.key, e.target.value)} style={{ fontFamily: "inherit", fontSize: 16, minHeight: 80 }} />
+        ) : (
+          <input id={id} value={str} placeholder={fd.hint} onChange={(e) => set(fd.key, e.target.value)} />
+        )}
+      </label>
+    );
+  }
+
+  const roleOptions = Array.from(new Set([...def.roles, ...rows.map((r) => r.role)]));
+
+  function moveRow(i: number, dir: -1 | 1) {
+    setRows((rs) => {
+      const j = i + dir;
+      if (j < 0 || j >= rs.length) return rs;
+      const copy = rs.slice();
+      [copy[i], copy[j]] = [copy[j], copy[i]];
+      return copy;
+    });
+  }
+
+  function save() {
+    onSave(full);
+  }
+
+  const currentKey = preformatted ? PREFORMATTED_KEY : def.key;
+  const common = TYPES.filter((t) => COMMON_KEYS.includes(t.key));
+  const rest = TYPES.filter((t) => !COMMON_KEYS.includes(t.key)).sort((a, b) => a.label.localeCompare(b.label));
+
+  return (
+    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onCancel()}>
+      <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="editor-title" onKeyDown={(e) => e.key === "Escape" && onCancel()}>
+        <div className="dialog-head">
+          <h2 id="editor-title">{isNew ? "New source" : "Edit source"}</h2>
+          <button type="button" className="close" aria-label="Close" onClick={onCancel}>×</button>
+        </div>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            save();
+          }}
+        >
+          <div className="dialog-body">
+            {preview && (preview.bib || preview.intext) && !preformatted && (
+              <div className="preview" aria-live="polite">
+                <span className="k">Preview</span>
+                <div className="hanging" dangerouslySetInnerHTML={{ __html: preview.bib }} />
+                {preview.intext && (
+                  <div style={{ marginTop: 6, color: "var(--faint)", fontSize: 15 }}>
+                    In-text: <span style={{ color: "var(--ink)" }} dangerouslySetInnerHTML={{ __html: preview.intext }} />
+                  </div>
+                )}
+              </div>
+            )}
+
+            <label className="field" htmlFor="f-type">
+              <span>Source type</span>
+              <select id="f-type" value={currentKey} onChange={(e) => changeType(e.target.value)}>
+                <optgroup label="Common">
+                  {common.map((t) => (
+                    <option key={t.key} value={t.key}>{t.label}</option>
+                  ))}
+                </optgroup>
+                <optgroup label="More">
+                  {rest.map((t) => (
+                    <option key={t.key} value={t.key}>{t.label}</option>
+                  ))}
+                  <option value={PREFORMATTED_KEY}>Pre-formatted citation</option>
+                </optgroup>
+              </select>
+            </label>
+
+            {preformatted ? (
+              <>
+                <label className="field" htmlFor="f-pre">
+                  <span>Citation, exactly as it should appear</span>
+                  <textarea
+                    id="f-pre"
+                    value={String(draft._preformatted ?? "")}
+                    onChange={(e) => set("_preformatted", e.target.value)}
+                    style={{ fontFamily: "inherit", fontSize: 16 }}
+                  />
+                  <div className="hint">Wrap italic text in &lt;i&gt;…&lt;/i&gt;. It&apos;s placed in alphabetical order with the rest.</div>
+                </label>
+                <label className="field" htmlFor="f-intext">
+                  <span>In-text citation (optional)</span>
+                  <input id="f-intext" value={String(draft._intext ?? "")} placeholder="e.g. (Smith, 2020)" onChange={(e) => set("_intext", e.target.value)} />
+                </label>
+              </>
+            ) : (
+              <>
+                <div className="names">
+                  <span className="names-label">Contributors</span>
+                  {rows.map((r, i) => (
+                    <div className="name-row" key={r.key}>
+                      <select
+                        aria-label="Role"
+                        value={r.role}
+                        onChange={(e) => setRows((rs) => rs.map((x) => (x.key === r.key ? { ...x, role: e.target.value } : x)))}
+                      >
+                        {Array.from(new Set([...roleOptions, ...NAME_KEYS])).map((role) => (
+                          <option key={role} value={role}>{ROLE_LABELS[role] ?? role}</option>
+                        ))}
+                      </select>
+                      {r.org ? (
+                        <input
+                          className="grow"
+                          aria-label="Organization name"
+                          placeholder="Organization or single name"
+                          value={r.literal}
+                          onChange={(e) => setRows((rs) => rs.map((x) => (x.key === r.key ? { ...x, literal: e.target.value } : x)))}
+                        />
+                      ) : (
+                        <>
+                          <input
+                            className="grow"
+                            aria-label="First and middle names"
+                            placeholder="First"
+                            value={r.given}
+                            onChange={(e) => setRows((rs) => rs.map((x) => (x.key === r.key ? { ...x, given: e.target.value } : x)))}
+                          />
+                          <input
+                            className="grow"
+                            aria-label="Last name"
+                            placeholder="Last"
+                            value={r.family}
+                            onChange={(e) => setRows((rs) => rs.map((x) => (x.key === r.key ? { ...x, family: e.target.value } : x)))}
+                          />
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        title={r.org ? "Switch to a person" : "Switch to an organization"}
+                        aria-label={r.org ? "Switch to a person" : "Switch to an organization"}
+                        onClick={() =>
+                          setRows((rs) =>
+                            rs.map((x) =>
+                              x.key === r.key
+                                ? x.org
+                                  ? { ...x, org: false, given: "", family: x.literal }
+                                  : { ...x, org: true, literal: [x.given, x.family].filter(Boolean).join(" ") }
+                                : x,
+                            ),
+                          )
+                        }
+                      >
+                        {r.org ? "Aa" : "Org"}
+                      </button>
+                      <button type="button" className="icon-btn" aria-label="Move up" title="Move up" disabled={i === 0} onClick={() => moveRow(i, -1)}>↑</button>
+                      <button type="button" className="icon-btn" aria-label="Remove contributor" title="Remove" onClick={() => setRows((rs) => rs.filter((x) => x.key !== r.key))}>×</button>
+                    </div>
+                  ))}
+                  <div className="names-actions">
+                    <button type="button" className="link-btn" onClick={() => setRows((rs) => [...rs, { key: rowKey++, role: def.roles[0], org: false, given: "", family: "", literal: "", extra: {} }])}>
+                      Add person
+                    </button>
+                    <button type="button" className="link-btn" onClick={() => setRows((rs) => [...rs, { key: rowKey++, role: def.roles[0], org: true, given: "", family: "", literal: "", extra: {} }])}>
+                      Add organization
+                    </button>
+                  </div>
+                </div>
+
+                {def.fields.map(field)}
+
+                <details className="more">
+                  <summary>More fields</summary>
+                  {EXTRA_FIELDS.map(field)}
+                  {leftovers.map((k) => field({ key: k, label: k.replace(/[-_]/g, " ").replace(/^./, (c) => c.toUpperCase()) }))}
+                </details>
+
+                {warnings.length > 0 && (
+                  <div className="warnings">
+                    {warnings.map((w) => (
+                      <div key={w.field + w.message}>{w.message}</div>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+          <div className="dialog-foot">
+            {onDelete && (
+              <button type="button" className="link-btn" onClick={onDelete}>Delete</button>
+            )}
+            <span className="spacer" />
+            <button type="button" className="btn" onClick={onCancel}>Cancel</button>
+            <button type="submit" className="btn primary">{isNew ? "Add to bibliography" : "Save"}</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
