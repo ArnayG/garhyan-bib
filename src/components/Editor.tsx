@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CiteEngine } from "@/lib/cite/engine";
+import type { CiteEngine } from "@/lib/cite/engine";
 import { COMMON_KEYS, PREFORMATTED_KEY, ROLE_LABELS, TYPES, typeDef, typeDefFor, type FieldDef, type TypeDef } from "@/lib/fields";
 import { dateToInput, inputToDate } from "@/lib/text/dates";
 import { itemWarnings } from "@/lib/text/clean";
@@ -204,7 +204,8 @@ export default function Editor({ item, isNew, styleId, locale, onSave, onCancel,
   const [engineReady, setEngineReady] = useState(0);
   useEffect(() => {
     let alive = true;
-    CiteEngine.create(styleId, locale || undefined)
+    import("@/lib/cite/engine")
+      .then(({ CiteEngine }) => CiteEngine.create(styleId, locale || undefined))
       .then((e) => {
         if (!alive) return;
         engineRef.current = e;

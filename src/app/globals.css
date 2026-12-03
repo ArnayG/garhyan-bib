@@ -771,7 +771,6 @@ footer .footer-end { display: inline-flex; align-items: center; gap: 14px; margi
   background: none;
   color: var(--faint);
   font-size: 14px;
-  opacity: 0.7;
   cursor: pointer;
 }
 .title-row:hover .rename-hint, .rename-hint:focus-visible { opacity: 1; }

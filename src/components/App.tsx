@@ -458,7 +458,13 @@ export default function App() {
   }
 
   /** PDFs are read in the browser for a DOI, arXiv id, ISBN or title; reference files are imported. */
+  /** Starts loading the citation engine as soon as someone is about to add a source. */
+  function warmEngine() {
+    void import("@/lib/cite/engine");
+  }
+
   async function handleFiles(files: File[]) {
+    warmEngine();
     if (!files.length || busy) return;
     const pdfs = files.filter((f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name));
     const others = files.filter((f) => !pdfs.includes(f));
@@ -762,7 +768,7 @@ export default function App() {
         )}
 
         <div className="controls">
-          <button type="button" className="picker" onClick={() => setPicker(true)} aria-label={t("Citation style: {style}. Change style", { style: styleLabel })}>
+          <button type="button" className="picker" onClick={() => setPicker(true)} title={t("Citation style: {style}. Change style", { style: styleLabel })}>
             <span className="label">{t("Style")}</span>
             <span className="value">{loading && !engine ? t("Loading…") : styleLabel}</span>
             <span className="caret">▼</span>
@@ -791,6 +797,7 @@ export default function App() {
             <textarea
               id="q"
               ref={inputRef}
+              onFocus={warmEngine}
               rows={1}
               value={query}
               placeholder={t(tiny ? modeInfo.tiny : narrow ? modeInfo.short : modeInfo.placeholder)}
@@ -845,13 +852,13 @@ export default function App() {
               <span className="kbd-hint">{t("Shift+Enter for several at once")}</span>
             )}
             <span className="spacer" />
-            <button type="button" className="link-btn" onClick={() => openType(modeInfo.manualKey)} aria-label={t("Enter manually")}>
+            <button type="button" className="link-btn" onClick={() => openType(modeInfo.manualKey)} title={t("Enter manually")}>
               {narrow ? t("Manual") : t("Enter manually")}
             </button>
             {scanOk && mode !== "preformatted" && (
-              <button type="button" className="link-btn" onClick={() => setScanning(true)} aria-label={t("Scan a book's barcode")}>{narrow ? t("Scan") : t("Scan book")}</button>
+              <button type="button" className="link-btn" onClick={() => setScanning(true)} title={t("Scan a book's barcode")} data-scan>{narrow ? t("Scan") : t("Scan book")}</button>
             )}
-            <button type="button" className="link-btn" onClick={() => fileRef.current?.click()} aria-label={t("Upload PDF")}>{narrow ? "PDF" : t("Upload PDF")}</button>
+            <button type="button" className="link-btn" onClick={() => fileRef.current?.click()} title={t("Upload PDF")}>{narrow ? "PDF" : t("Upload PDF")}</button>
             <button type="button" className="link-btn" onClick={() => setImporting(true)}>{t("Import")}</button>
             <input
               ref={fileRef}
