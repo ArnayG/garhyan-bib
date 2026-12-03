@@ -205,6 +205,13 @@ export default function App() {
     });
   }, []);
 
+  const undoRef = useRef(() => {});
+  const redoRef = useRef(() => {});
+  useEffect(() => {
+    undoRef.current = () => { if (lib.canUndo) { lib.undo(); showToast("Undone."); } };
+    redoRef.current = () => { if (lib.canRedo) { lib.redo(); showToast("Redone."); } };
+  });
+
   // "/" focuses the add bar, like most search boxes.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -214,6 +221,13 @@ export default function App() {
         inputRef.current?.focus();
       }
       if (e.key === "Escape") setMenu(null);
+      // Ctrl/Cmd+Z undoes the last change to the library; text fields keep their own undo.
+      const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable;
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !typing && !document.querySelector(".overlay")) {
+        const k = e.key.toLowerCase();
+        if (k === "z" && !e.shiftKey) { e.preventDefault(); undoRef.current(); }
+        else if ((k === "z" && e.shiftKey) || k === "y") { e.preventDefault(); redoRef.current(); }
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -296,6 +310,19 @@ export default function App() {
     setQuery(isbn);
     void submitRef.current(isbn);
   }, []);
+
+  /** One in-text citation (or footnote) covering every selected source, e.g. (Doe, 2020; Roe, 2021). */
+  async function copyCombined() {
+    if (!engine || !project) return;
+    const ids = project.sources.filter((x) => selected.has(x.id)).map((x) => ({ id: x.id }));
+    try {
+      const c = engine.citation(ids, engine.info.class === "note" ? "note" : "parenthetical");
+      const ok = await copyRich(c.html, c.text);
+      showToast(ok ? `Copied ${c.text}` : "Couldn't copy.");
+    } catch {
+      showToast("Couldn't make that citation.");
+    }
+  }
 
   async function submit(override?: string) {
     const q = (override ?? query).trim();
@@ -825,10 +852,25 @@ export default function App() {
               {rendered?.title ?? "Bibliography"}
               <span className="count">{project.sources.length}</span>
             </h2>
+            {(lib.canUndo || lib.canRedo) && (
+              <span className="history-btns">
+                <button type="button" className="icon-btn" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!lib.canUndo} onClick={() => undoRef.current()}>
+                  <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg>
+                </button>
+                <button type="button" className="icon-btn" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled={!lib.canRedo} onClick={() => redoRef.current()}>
+                  <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="m15 14 5-5-5-5" /><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" /></svg>
+                </button>
+              </span>
+            )}
             {selected.size > 0 ? (
               <div className="bulk" role="toolbar" aria-label="Selected sources">
                 <span className="n">{selected.size} selected</span>
                 <button type="button" className="btn small" onClick={() => setPreview(true)} disabled={!scoped?.entries.length}>Copy</button>
+                {selected.size > 1 && (
+                  <button type="button" className="btn small" title="One in-text citation for all selected sources" onClick={() => void copyCombined()}>
+                    {engine?.info.class === "note" ? "Footnote" : "In-text"}
+                  </button>
+                )}
                 <button type="button" className="btn small primary" onClick={() => setPreview(true)} disabled={!scoped?.entries.length}>Export</button>
                 <div className="menu-wrap">
                   <button type="button" className="btn small" aria-haspopup="menu" aria-expanded={menu === "move"} onClick={() => setMenu(menu === "move" ? null : "move")}>Move to ▾</button>

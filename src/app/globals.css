@@ -829,6 +829,10 @@ a, button, input, textarea, select, .result {
   animation: sweep 1.1s ease-in-out infinite;
 }
 
+.history-btns { display: inline-flex; gap: 2px; }
+.history-btns .icon-btn { display: inline-grid; place-items: center; }
+.history-btns svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.history-btns .icon-btn:disabled { opacity: .35; cursor: default; background: none; }
 /* Barcode scanner */
 .scan-view { position: relative; overflow: hidden; border-radius: 10px; background: #000; aspect-ratio: 4 / 3; }
 .scan-view video { width: 100%; height: 100%; object-fit: cover; display: block; }

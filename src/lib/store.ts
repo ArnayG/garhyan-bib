@@ -39,6 +39,23 @@ function load(): State {
   return { projects: [p], currentId: p.id };
 }
 
+/**
+ * Brings back an earlier state for undo or redo. Projects that change are
+ * stamped as just edited, and tombstones are fixed up, so account sync keeps
+ * the undone version instead of overwriting it.
+ */
+export function revive(target: State, cur: State, now = Date.now()): State {
+  const projects = target.projects.map((p) => (cur.projects.find((x) => x.id === p.id) === p ? p : { ...p, updatedAt: now }));
+  const deleted: Record<string, number> = { ...(cur.deleted ?? {}), ...(target.deleted ?? {}) };
+  for (const p of projects) delete deleted[p.id];
+  for (const p of cur.projects) if (!projects.some((x) => x.id === p.id)) deleted[p.id] = now;
+  const currentId = projects.some((p) => p.id === target.currentId) ? target.currentId : projects[0]?.id ?? target.currentId;
+  return { projects, currentId, deleted };
+}
+
+const HISTORY = 50;
+type History = { s: State | null; past: State[]; future: State[] };
+
 function save(s: State) {
   try {
     localStorage.setItem(KEY, JSON.stringify(s));
@@ -46,28 +63,49 @@ function save(s: State) {
 }
 
 export function useLibrary() {
-  const [state, setState] = useState<State | null>(null);
+  const [h, setH] = useState<History>({ s: null, past: [], future: [] });
+  const state = h.s;
   const ready = useRef(false);
 
   useEffect(() => {
     // Reading localStorage has to wait until after hydration.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setState(load());
+    setH({ s: load(), past: [], future: [] });
     ready.current = true;
-    // Keep tabs in sync.
+    // Keep tabs in sync. Another tab's change starts a fresh undo history here.
     const onStorage = (e: StorageEvent) => {
-      if (e.key === KEY) setState(load());
+      if (e.key === KEY) setH({ s: load(), past: [], future: [] });
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
   }, []);
 
-  const update = useCallback((fn: (s: State) => State) => {
-    setState((prev) => {
-      if (!prev) return prev;
-      const next = fn(prev);
+  /** Applies a change. Recorded changes can be undone. */
+  const update = useCallback((fn: (s: State) => State, record = true) => {
+    setH((h) => {
+      if (!h.s) return h;
+      const next = fn(h.s);
+      if (next === h.s) return h;
       save(next);
-      return next;
+      return record ? { s: next, past: [...h.past.slice(-(HISTORY - 1)), h.s], future: [] } : { ...h, s: next };
+    });
+  }, []);
+
+  const undo = useCallback(() => {
+    setH((h) => {
+      if (!h.s || !h.past.length) return h;
+      const s = revive(h.past[h.past.length - 1], h.s);
+      save(s);
+      return { s, past: h.past.slice(0, -1), future: [h.s, ...h.future] };
+    });
+  }, []);
+
+  const redo = useCallback(() => {
+    setH((h) => {
+      if (!h.s || !h.future.length) return h;
+      const s = revive(h.future[0], h.s);
+      save(s);
+      return { s, past: [...h.past, h.s], future: h.future.slice(1) };
     });
   }, []);
 
@@ -92,18 +130,22 @@ export function useLibrary() {
         if (!projects.length) projects = [newProject()];
         const currentId = projects.some((p) => p.id === s.currentId) ? s.currentId : projects[0].id;
         return { projects, currentId, deleted: merged.deleted };
-      }),
+      }, false),
     [update],
   );
 
   const api = {
     ready: state !== null,
+    undo,
+    redo,
+    canUndo: h.past.length > 0,
+    canRedo: h.future.length > 0,
     /** The syncable part of the state. */
     library: state ? ({ projects: state.projects, deleted: state.deleted ?? {} } as SyncLibrary) : null,
     applyLibrary,
     projects: state?.projects ?? [],
     project,
-    selectProject: (id: string) => update((s) => ({ ...s, currentId: id })),
+    selectProject: (id: string) => update((s) => (s.currentId === id ? s : { ...s, currentId: id }), false),
     createProject: (name?: string) =>
       update((s) => {
         const p = newProject(name, project?.styleId);
@@ -157,11 +199,13 @@ export function useLibrary() {
         return { ...s, projects: [...kept, ...added], currentId: added[0].id };
       }),
     /** Empties this browser's copy (after signing out on a shared computer). */
-    clearLocal: () =>
-      update(() => {
-        const p = newProject();
-        return { projects: [p], currentId: p.id, deleted: {} };
-      }),
+    clearLocal: () => {
+      // Forget the undo history too, so nothing can be brought back on a shared computer.
+      const p = newProject();
+      const s: State = { projects: [p], currentId: p.id, deleted: {} };
+      save(s);
+      setH({ s, past: [], future: [] });
+    },
     setStyle: (styleId: string) => updateProject((p) => ({ ...p, styleId })),
     setLocale: (locale: string) => updateProject((p) => ({ ...p, locale })),
     /** Adds items and returns their new ids. */
