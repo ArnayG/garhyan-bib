@@ -1,0 +1,149 @@
+"use client";
+/**
+ * Optional accounts. Signed out, everything stays in this browser. Signed in,
+ * the library is merged with the account's copy and kept in sync, so the same
+ * projects show up on every device.
+ */
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { Library } from "./store";
+import { isLibrary, type Library as SyncLibrary } from "./sync";
+
+export type SyncStatus = "off" | "syncing" | "synced" | "error";
+
+async function post(body: Record<string, string>) {
+  const r = await fetch("/api/auth", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  let data: { user?: { username: string }; error?: string; ok?: boolean } = {};
+  try {
+    data = await r.json();
+  } catch {}
+  if (!r.ok) throw new Error(data.error ?? "Something went wrong. Try again.");
+  return data;
+}
+
+export function useAccount(lib: Library) {
+  const [configured, setConfigured] = useState(false);
+  const [username, setUsername] = useState<string | null>(null);
+  const [checked, setChecked] = useState(false);
+  const [status, setStatus] = useState<SyncStatus>("off");
+  const lastSent = useRef<string>("");
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const libRef = useRef(lib);
+  libRef.current = lib;
+
+  useEffect(() => {
+    fetch("/api/auth")
+      .then((r) => r.json())
+      .then((d) => {
+        setConfigured(!!d.configured);
+        setUsername(d.user?.username ?? null);
+      })
+      .catch(() => {})
+      .finally(() => setChecked(true));
+  }, []);
+
+  const push = useCallback(async (library: SyncLibrary) => {
+    const body = JSON.stringify({ library });
+    setStatus("syncing");
+    try {
+      const r = await fetch("/api/library", { method: "PUT", headers: { "Content-Type": "application/json" }, body });
+      if (r.status === 401) {
+        setUsername(null);
+        setStatus("off");
+        return;
+      }
+      const d = await r.json();
+      if (!r.ok || !isLibrary(d.library)) throw new Error(d.error);
+      lastSent.current = JSON.stringify({ library: d.library });
+      libRef.current.applyLibrary(d.library);
+      setStatus("synced");
+    } catch {
+      setStatus("error");
+    }
+  }, []);
+
+  const pull = useCallback(async () => {
+    setStatus("syncing");
+    try {
+      const r = await fetch("/api/library");
+      if (r.status === 401) {
+        setUsername(null);
+        setStatus("off");
+        return;
+      }
+      const d = await r.json();
+      if (!r.ok || !isLibrary(d.library)) throw new Error(d.error);
+      libRef.current.applyLibrary(d.library);
+      setStatus("synced");
+    } catch {
+      setStatus("error");
+    }
+  }, []);
+
+  // On sign-in (or page load while signed in): pull, then push the merged result.
+  useEffect(() => {
+    if (!username || !lib.ready) return;
+    let alive = true;
+    (async () => {
+      await pull();
+      if (alive && libRef.current.library) await push(libRef.current.library);
+    })();
+    const onFocus = () => document.visibilityState === "visible" && pull();
+    document.addEventListener("visibilitychange", onFocus);
+    return () => {
+      alive = false;
+      document.removeEventListener("visibilitychange", onFocus);
+    };
+  }, [username, lib.ready, pull, push]);
+
+  // Push local changes shortly after they happen.
+  const serialized = lib.library ? JSON.stringify({ library: lib.library }) : "";
+  useEffect(() => {
+    if (!username || !lib.library || serialized === lastSent.current) return;
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => {
+      if (libRef.current.library) push(libRef.current.library);
+    }, 1200);
+    return () => {
+      if (timer.current) clearTimeout(timer.current);
+    };
+  }, [serialized, username, lib.library, push]);
+
+  // Try to save before the tab closes.
+  useEffect(() => {
+    if (!username) return;
+    const flush = () => {
+      if (!libRef.current.library) return;
+      const body = JSON.stringify({ library: libRef.current.library });
+      if (body !== lastSent.current) fetch("/api/library", { method: "PUT", headers: { "Content-Type": "application/json" }, body, keepalive: body.length < 60000 }).catch(() => {});
+    };
+    window.addEventListener("pagehide", flush);
+    return () => window.removeEventListener("pagehide", flush);
+  }, [username]);
+
+  return {
+    configured,
+    checked,
+    username,
+    status,
+    signup: async (u: string, p: string) => setUsername((await post({ action: "signup", username: u, password: p })).user!.username),
+    login: async (u: string, p: string) => setUsername((await post({ action: "login", username: u, password: p })).user!.username),
+    logout: async () => {
+      if (timer.current) clearTimeout(timer.current);
+      if (libRef.current.library) await push(libRef.current.library);
+      await post({ action: "logout" });
+      setUsername(null);
+      setStatus("off");
+      lastSent.current = "";
+    },
+    changePassword: async (current: string, next: string) => {
+      await post({ action: "password", password: current, newPassword: next });
+    },
+    deleteAccount: async (password: string) => {
+      await post({ action: "delete", password });
+      setUsername(null);
+      setStatus("off");
+    },
+  };
+}
+
+export type Account = ReturnType<typeof useAccount>;

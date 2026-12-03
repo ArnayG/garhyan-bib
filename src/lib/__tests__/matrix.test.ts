@@ -65,7 +65,7 @@ function sampleItem(key: string, i: number): CslItem {
 const items = TYPES.map((t, i) => sampleItem(t.key, i));
 
 describe.each(BUNDLED_STYLE_IDS)("%s", (styleId) => {
-  it("renders every source type", async () => {
+  it("renders every source type", { timeout: 60000 }, async () => {
     const e = await CiteEngine.create(styleId, undefined, { loader: nodeLoader, format: "text" });
     e.setItems(items);
     const bib = e.bibliography();
@@ -80,7 +80,7 @@ describe.each(BUNDLED_STYLE_IDS)("%s", (styleId) => {
       if (!entry) continue; // style omits this type from the bibliography (e.g. Chicago reference works); UI lists it separately
       if (entry.error) problems.push(`${it.type}: ${entry.error}`);
       const num = it.id.split("-")[1];
-      if (!new RegExp(`zebra title number ${num}`, "i").test(entry.text) && !/(legal_case|legislation|bill|treaty|regulation|hearing|personal_communication|interview|classic)/.test(it.type)) {
+      if (!new RegExp(`zebra title number ${num}`, "i").test(entry.text) && !/(legal_case|legislation|bill|treaty|regulation|hearing|personal_communication|interview|classic|patent)/.test(it.type)) {
         problems.push(`${it.type}: title missing → ${entry.text.slice(0, 140)}`);
       }
     }

@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import AccountDialog from "./AccountDialog";
 import Editor from "./Editor";
 import Entry from "./Entry";
 import ImportDialog from "./ImportDialog";
@@ -14,6 +15,7 @@ import { detectIdentifier } from "@/lib/text/identifiers";
 import { formatName } from "@/lib/text/names";
 import { backupJson, linkToProject, parseBackup, projectToLink, type Transferred } from "@/lib/transfer";
 import type { CslItem, IdentifierKind, LookupResponse, Source } from "@/lib/types";
+import { useAccount } from "@/lib/useAccount";
 import { useEngine } from "@/lib/useEngine";
 
 const KIND_LABEL: Record<IdentifierKind, string> = {
@@ -63,6 +65,8 @@ function safeName(s: string) {
 
 export default function App() {
   const lib = useLibrary();
+  const account = useAccount(lib);
+  const [accountOpen, setAccountOpen] = useState(false);
   const project = lib.project;
   const items = useMemo(() => project?.sources.map((s) => s.csl) ?? [], [project?.sources]);
   const { engine, bib, error: engineError, loading } = useEngine(project?.styleId, project?.locale, items);
@@ -333,6 +337,11 @@ export default function App() {
       <header className="top">
         <a className="brand" href="/">Bib</a>
         <span className="spacer" />
+        {account.configured && (
+          <button type="button" className="link-btn" onClick={() => setAccountOpen(true)}>
+            {account.username ? account.username : "Sign in"}
+          </button>
+        )}
         <div className="menu-wrap">
           <button type="button" className="picker" aria-haspopup="menu" aria-expanded={menu === "project"} onClick={() => setMenu(menu === "project" ? null : "project")}>
             <span className="value">{project.name}</span>
@@ -635,7 +644,7 @@ export default function App() {
       </main>
 
       <footer>
-        <span>Free, no ads, no account. Saved in this browser.</span>
+        <span>{account.username ? "Free, no ads. Synced to your account." : "Free, no ads, no account needed. Saved in this browser."}</span>
         <a href="https://arnay.garhyan.com">Made by Arnay Garhyan</a>
         <ThemeToggle />
       </footer>
@@ -672,6 +681,18 @@ export default function App() {
           }}
           onLocale={(l) => lib.setLocale(l)}
           onClose={() => setPicker(false)}
+        />
+      )}
+
+      {accountOpen && (
+        <AccountDialog
+          account={account}
+          onClose={() => setAccountOpen(false)}
+          onClearLocal={() => lib.clearLocal()}
+          onDone={(msg) => {
+            setAccountOpen(false);
+            showToast(msg);
+          }}
         />
       )}
 

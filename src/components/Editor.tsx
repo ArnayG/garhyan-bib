@@ -91,6 +91,45 @@ function today(): CslDate {
   return { "date-parts": [[d.getFullYear(), d.getMonth() + 1, d.getDate()]] };
 }
 
+/** A usable http(s) link from what's typed in the URL field, or null. */
+function urlHref(raw: string): string | null {
+  const v = raw.trim();
+  if (!v) return null;
+  try {
+    const u = new URL(/^[a-z][a-z0-9+.-]*:/i.test(v) ? v : `https://${v}`);
+    return (u.protocol === "https:" || u.protocol === "http:") && u.hostname.includes(".") ? u.href : null;
+  } catch {
+    return null;
+  }
+}
+
+function doiHref(raw: string): string | null {
+  const m = raw.trim().match(/10\.\d{4,9}\/\S+/);
+  return m ? `https://doi.org/${m[0]}` : null;
+}
+
+function OpenLink({ href, label }: { href: string | null; label: string }) {
+  const icon = (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M14 4h6v6" />
+      <path d="M20 4l-9 9" />
+      <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
+    </svg>
+  );
+  if (!href) {
+    return (
+      <span className="open-link disabled" aria-hidden="true" title="Enter a link to open it">
+        {icon}
+      </span>
+    );
+  }
+  return (
+    <a className="open-link" href={href} target="_blank" rel="noopener noreferrer" title={label} aria-label={label}>
+      {icon}
+    </a>
+  );
+}
+
 type Props = {
   item: CslItem;
   isNew: boolean;
@@ -218,6 +257,11 @@ export default function Editor({ item, isNew, styleId, locale, onSave, onCancel,
         <span>{fd.label}</span>
         {fd.kind === "long" ? (
           <textarea id={id} value={str} onChange={(e) => set(fd.key, e.target.value)} style={{ fontFamily: "inherit", fontSize: 16, minHeight: 80 }} />
+        ) : fd.key === "URL" || fd.key === "DOI" ? (
+          <div className="with-action">
+            <input id={id} value={str} placeholder={fd.hint} inputMode="url" spellCheck={false} onChange={(e) => set(fd.key, e.target.value)} />
+            <OpenLink href={fd.key === "DOI" ? doiHref(str) : urlHref(str)} label={fd.key === "DOI" ? "Open the DOI in a new tab" : "Open the link in a new tab"} />
+          </div>
         ) : (
           <input id={id} value={str} placeholder={fd.hint} onChange={(e) => set(fd.key, e.target.value)} />
         )}

@@ -244,6 +244,12 @@ export function prepareItem(item: CslItem, info: StyleInfo, transformTitles = tr
     }
   }
   // The style only adds "No." for numeric numbers, so supply it for "NASA/CR-2018-220043".
+  // CSE name-year's official style prints only the site name for web pages; the CSE
+  // manual's form is "Author. Date. Title of page. Site name; [accessed …]. URL".
+  if (/^cse-name-year/.test(info.id) && ["webpage", "post", "post-weblog"].includes(String(out.type)) && typeof out.title === "string") {
+    const site = typeof out["container-title"] === "string" ? out["container-title"] : "";
+    out["container-title"] = site ? `${out.title.replace(/[.\s]+$/, "")}. ${site}` : out.title;
+  }
   // APA 7 cites Wikipedia with no author or publisher: "Oil painting. (2019). In Wikipedia."
   // (APA's CSL otherwise promotes the publisher of encyclopedia entries to author.)
   if (/^apa/.test(info.id) && /^wikipedia$/i.test(String(out["container-title"] ?? "")) && !(Array.isArray(out.author) && out.author.length)) {

@@ -602,3 +602,22 @@ footer .theme { margin-left: auto; }
 }
 
 .omitted-note { margin-top: 28px; color: var(--faint); font-size: 15px; }
+
+/* Input with a trailing button (URL field's open-link button). */
+.with-action { display: flex; gap: 6px; align-items: stretch; }
+.with-action input { flex: 1; min-width: 0; }
+.open-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 40px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  color: var(--ink);
+  text-decoration: none;
+  transition: background 0.12s, border-color 0.12s;
+}
+.open-link:hover { background: var(--hover); border-color: var(--underline); }
+.open-link.disabled { color: var(--faint); opacity: 0.45; cursor: default; }
+.open-link.disabled:hover { background: none; border-color: var(--rule); }

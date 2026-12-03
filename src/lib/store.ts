@@ -5,12 +5,13 @@
  * never breaks the page.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
+import { mergeLibraries, type Library as SyncLibrary } from "./sync";
 import type { CslItem, Project, Source } from "./types";
 
 const KEY = "bib:v1";
 const DEFAULT_STYLE = "apa";
 
-type State = { projects: Project[]; currentId: string };
+type State = { projects: Project[]; currentId: string; deleted?: Record<string, number> };
 
 export function uid(): string {
   const a = new Uint8Array(8);
@@ -79,25 +80,46 @@ export function useLibrary() {
     [update],
   );
 
+  /** Merges a library from the account into this browser's copy. */
+  const applyLibrary = useCallback(
+    (remote: SyncLibrary) =>
+      update((s) => {
+        const merged = mergeLibraries({ projects: s.projects, deleted: s.deleted ?? {} }, remote);
+        // A brand-new, untouched starter project shouldn't sit next to the account's projects.
+        let projects = merged.projects;
+        if (projects.length > 1) {
+          projects = projects.filter((p) => !(p.sources.length === 0 && p.name === "My bibliography" && p.createdAt === p.updatedAt && !remote.projects.some((r) => r.id === p.id)));
+        }
+        if (!projects.length) projects = [newProject()];
+        const currentId = projects.some((p) => p.id === s.currentId) ? s.currentId : projects[0].id;
+        return { projects, currentId, deleted: merged.deleted };
+      }),
+    [update],
+  );
+
   const api = {
     ready: state !== null,
+    /** The syncable part of the state. */
+    library: state ? ({ projects: state.projects, deleted: state.deleted ?? {} } as SyncLibrary) : null,
+    applyLibrary,
     projects: state?.projects ?? [],
     project,
     selectProject: (id: string) => update((s) => ({ ...s, currentId: id })),
     createProject: (name?: string) =>
       update((s) => {
         const p = newProject(name, project?.styleId);
-        return { projects: [...s.projects, p], currentId: p.id };
+        return { ...s, projects: [...s.projects, p], currentId: p.id };
       }),
     renameProject: (name: string) => updateProject((p) => ({ ...p, name })),
     deleteProject: (id: string) =>
       update((s) => {
         const rest = s.projects.filter((p) => p.id !== id);
+        const deleted = { ...(s.deleted ?? {}), [id]: Date.now() };
         if (!rest.length) {
           const p = newProject();
-          return { projects: [p], currentId: p.id };
+          return { projects: [p], currentId: p.id, deleted };
         }
-        return { projects: rest, currentId: s.currentId === id ? rest[0].id : s.currentId };
+        return { projects: rest, currentId: s.currentId === id ? rest[0].id : s.currentId, deleted };
       }),
     duplicateProject: () =>
       update((s) => {
@@ -112,7 +134,7 @@ export function useLibrary() {
           updatedAt: now,
         };
         p.sources.forEach((x) => (x.csl.id = x.id));
-        return { projects: [...s.projects, p], currentId: p.id };
+        return { ...s, projects: [...s.projects, p], currentId: p.id };
       }),
     /** Adds whole projects (from a backup file or a transfer link) as new projects. */
     importProjects: (incoming: Pick<Project, "name" | "styleId" | "locale" | "sources">[]) =>
@@ -133,7 +155,13 @@ export function useLibrary() {
         if (!added.length) return s;
         // Drop the untouched starter project so a restore doesn't leave an empty one behind.
         const kept = s.projects.filter((p) => !(p.sources.length === 0 && s.projects.length === 1 && p.name === "My bibliography"));
-        return { projects: [...kept, ...added], currentId: added[0].id };
+        return { ...s, projects: [...kept, ...added], currentId: added[0].id };
+      }),
+    /** Empties this browser's copy (after signing out on a shared computer). */
+    clearLocal: () =>
+      update(() => {
+        const p = newProject();
+        return { projects: [p], currentId: p.id, deleted: {} };
       }),
     setStyle: (styleId: string) => updateProject((p) => ({ ...p, styleId })),
     setLocale: (locale: string) => updateProject((p) => ({ ...p, locale })),
