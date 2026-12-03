@@ -20,9 +20,15 @@ type Props = {
   onDelete: () => void;
   onCopy: () => void;
   onCopyIntext: (html: string, text: string) => void;
+  selected?: boolean;
+  onSelect?: (on: boolean, shift: boolean) => void;
+  /** Numbered styles: move this source up or down the list. */
+  onMove?: (delta: -1 | 1) => void;
+  canUp?: boolean;
+  canDown?: boolean;
 };
 
-export default function Entry({ id, html, engine, warnings, fresh, open, onToggleIntext, onEdit, onDelete, onCopy, onCopyIntext }: Props) {
+export default function Entry({ id, html, engine, warnings, fresh, open, onToggleIntext, onEdit, onDelete, onCopy, onCopyIntext, selected, onSelect, onMove, canUp, canDown }: Props) {
   const [locator, setLocator] = useState("");
   const [label, setLabel] = useState("page");
   const note = engine?.info.class === "note";
@@ -41,15 +47,31 @@ export default function Entry({ id, html, engine, warnings, fresh, open, onToggl
   }, [open, engine, id, locator, label, note]);
 
   return (
-    <li className={`entry${fresh ? " fresh" : ""}`} id={`e-${id}`}>
+    <li className={`entry${fresh ? " fresh" : ""}${selected ? " selected" : ""}`} id={`e-${id}`}>
       <div className="cite" dangerouslySetInnerHTML={{ __html: html }} />
       <div className="entry-tools">
+        {onSelect && (
+          <input
+            type="checkbox"
+            className="pick"
+            aria-label="Select this source"
+            checked={!!selected}
+            onChange={() => {}}
+            onClick={(e) => onSelect(!selected, e.shiftKey)}
+          />
+        )}
         <button type="button" className="link-btn" onClick={onCopy}>Copy</button>
         <button type="button" className="link-btn" aria-expanded={open} onClick={onToggleIntext}>
           {note ? "Footnote" : "In-text"}
         </button>
         <button type="button" className="link-btn" onClick={onEdit}>Edit</button>
         <button type="button" className="link-btn" onClick={onDelete}>Delete</button>
+        {onMove && (
+          <span className="order-btns">
+            <button type="button" className="link-btn" aria-label="Move up" title="Move up (numbered styles list sources in the order you cite them)" disabled={!canUp} onClick={() => onMove(-1)}>↑</button>
+            <button type="button" className="link-btn" aria-label="Move down" title="Move down" disabled={!canDown} onClick={() => onMove(1)}>↓</button>
+          </span>
+        )}
         <span className="spacer" />
         {warnings.length > 0 && (
           <button type="button" className="link-btn warn" onClick={onEdit} title={warnings.map((w) => w.message).join("\n")}>

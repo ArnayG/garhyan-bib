@@ -839,3 +839,28 @@ a, button, input, textarea, select, .result {
 .or { display: flex; align-items: center; gap: 12px; margin: 16px 0 14px; color: var(--faint); font-size: 14px; }
 .or::before, .or::after { content: ""; flex: 1; border-top: 1px solid var(--rule); }
 @media (hover: none), (max-width: 560px) { .kbd-hint { display: none; } }
+
+/* ── Export settings ───────────────────────────────────── */
+.paper-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 20px; border-bottom: 1px solid var(--rule); font-size: 14px; color: var(--faint); }
+.paper-bar label { display: inline-flex; align-items: center; gap: 6px; }
+.paper-bar select { padding: 4px 6px; border: 1px solid var(--rule); border-radius: 6px; background: var(--surface); color: var(--ink); font-size: 14px; }
+.paper-bar .scope { width: 100%; color: var(--ink); }
+
+/* ── Selection ─────────────────────────────────────────── */
+input.pick { width: 16px; height: 16px; margin: 0 4px 0 0; accent-color: var(--accent); cursor: pointer; flex-shrink: 0; }
+.bib-head input.pick { align-self: center; margin-right: 10px; }
+.bulk { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; margin-left: auto; animation: fade-in 0.15s ease-out; }
+.bulk .n { margin-right: 4px; color: var(--faint); font-size: 14px; }
+.bulk .menu { right: 0; }
+.entry.selected::after { content: ""; position: absolute; inset: 0 -12px; z-index: -1; border-radius: 10px; background: color-mix(in srgb, var(--ink) 5%, transparent); pointer-events: none; }
+.order-btns { display: inline-flex; gap: 2px; }
+.order-btns .link-btn { padding: 0 6px; font-size: 16px; }
+.order-btns .link-btn:disabled { opacity: 0.3; cursor: default; }
+
+/* ── Paste, drop ───────────────────────────────────────── */
+.icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 40px; min-height: 40px; align-self: flex-end; border: 0; border-radius: 8px; background: none; color: var(--faint); cursor: pointer; }
+.icon-btn:hover { background: var(--hover); color: var(--ink); }
+.drop-overlay { position: fixed; inset: 0; z-index: 70; display: flex; align-items: center; justify-content: center; padding: 16px; background: color-mix(in srgb, var(--bg) 82%, transparent); backdrop-filter: blur(2px); animation: fade-in 0.15s ease-out; pointer-events: none; }
+.drop-overlay > div { display: flex; flex-direction: column; gap: 8px; max-width: 420px; padding: 36px 32px; border: 2px dashed var(--underline); border-radius: 16px; background: var(--surface); text-align: center; }
+.drop-overlay strong { color: var(--ink); font-size: 22px; font-weight: 500; }
+.drop-overlay span { color: var(--faint); font-size: 15px; }

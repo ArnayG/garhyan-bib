@@ -2,8 +2,27 @@
 import { useEffect, useRef, useState } from "react";
 import type { RenderedBibliography } from "@/lib/formats/rendered";
 
+export type PaperSettings = { font: string; size: number; spacing: "style" | "1" | "1.5" | "2" };
+export const DEFAULT_PAPER: PaperSettings = { font: "Times New Roman", size: 12, spacing: "style" };
+export const FONTS = ["Times New Roman", "Arial", "Calibri", "Cambria", "Georgia", "Garamond", "Helvetica", "Book Antiqua"];
+const SIZES = [10, 11, 12, 13, 14];
+
+/** Applies font, size and line spacing to a rendered bibliography for copying and downloads. */
+export function withPaper(bib: RenderedBibliography, p: PaperSettings): RenderedBibliography {
+  return {
+    ...bib,
+    fontFamily: p.font,
+    fontSizePt: p.size,
+    format: p.spacing === "style" ? bib.format : { ...bib.format, lineSpacing: Number(p.spacing) },
+  };
+}
+
 type Props = {
   bib: RenderedBibliography;
+  paper: PaperSettings;
+  onPaper: (p: PaperSettings) => void;
+  /** Shown when only some sources are selected. */
+  scope?: string;
   onCopy: () => Promise<boolean>;
   onExport: (kind: string) => void;
   onClose: () => void;
@@ -25,7 +44,7 @@ const DATA: [string, string][] = [
 ];
 
 /** The bibliography as it will look in a paper, with copy and download in one place. */
-export default function ExportPreview({ bib, onCopy, onExport, onClose }: Props) {
+export default function ExportPreview({ bib, paper, onPaper, scope, onCopy, onExport, onClose }: Props) {
   const [copied, setCopied] = useState<"idle" | "done" | "fail">("idle");
   const copyBtn = useRef<HTMLButtonElement>(null);
   useEffect(() => copyBtn.current?.focus(), []);
@@ -33,7 +52,9 @@ export default function ExportPreview({ bib, onCopy, onExport, onClose }: Props)
   const bold = bib.titleStyle?.bold ?? bib.title === "References";
   const align = bib.titleStyle?.align ?? "center";
   const numeric = !!bib.format.secondFieldAlign;
-  const lh = bib.format.lineSpacing >= 2 ? 2 : 1.25;
+  const ls = bib.format.lineSpacing || 1;
+  const lh = ls >= 2 ? 2 : ls >= 1.5 ? 1.6 : 1.25;
+  const sans = /arial|calibri|helvetica/i.test(paper.font);
 
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -59,8 +80,32 @@ export default function ExportPreview({ bib, onCopy, onExport, onClose }: Props)
           <button type="button" className="close" aria-label="Close" onClick={onClose}>×</button>
         </div>
 
+        <div className="paper-bar">
+          {scope && <span className="scope">{scope}</span>}
+          <label>
+            <span>Font</span>
+            <select value={paper.font} onChange={(e) => onPaper({ ...paper, font: e.target.value })}>
+              {FONTS.map((f) => <option key={f}>{f}</option>)}
+            </select>
+          </label>
+          <label>
+            <span>Size</span>
+            <select value={paper.size} onChange={(e) => onPaper({ ...paper, size: Number(e.target.value) })}>
+              {SIZES.map((n) => <option key={n} value={n}>{n} pt</option>)}
+            </select>
+          </label>
+          <label>
+            <span>Spacing</span>
+            <select value={paper.spacing} onChange={(e) => onPaper({ ...paper, spacing: e.target.value as PaperSettings["spacing"] })}>
+              <option value="style">As the style says</option>
+              <option value="1">Single</option>
+              <option value="1.5">1.5</option>
+              <option value="2">Double</option>
+            </select>
+          </label>
+        </div>
         <div className="paper-wrap">
-          <div className="paper" style={{ lineHeight: lh }}>
+          <div className="paper" style={{ lineHeight: lh, fontFamily: `"${paper.font}", ${sans ? "Arial, sans-serif" : "Times, serif"}`, fontSize: `${(paper.size / 12) * 17}px` }}>
             <p className="paper-title" style={{ fontWeight: bold ? 700 : 400, textAlign: align }}>{bib.title}</p>
             <div className={`${bib.format.hangingIndent ? "hanging" : ""}${numeric ? " numeric" : ""}`}>
               {bib.entries.map((e) => (

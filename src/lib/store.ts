@@ -181,6 +181,47 @@ export function useLibrary() {
       })),
     removeItems: (ids: string[]) =>
       updateProject((p) => ({ ...p, sources: p.sources.filter((s) => !ids.includes(s.id)) })),
+    /** Moves (or copies) sources from the current project into another one. */
+    transferItems: (ids: string[], target: string | { newName: string }, keepCopy = false) =>
+      update((s0) => {
+        let s = s0;
+        let targetId = typeof target === "string" ? target : "";
+        if (typeof target !== "string") {
+          const cur = s.projects.find((p) => p.id === s.currentId);
+          const p = newProject(target.newName, cur?.styleId);
+          s = { ...s, projects: [...s.projects, p] };
+          targetId = p.id;
+        }
+        const from = s.projects.find((p) => p.id === s.currentId);
+        if (!from || targetId === from.id) return s;
+        const now = Date.now();
+        const moving = from.sources.filter((x) => ids.includes(x.id));
+        return {
+          ...s,
+          projects: s.projects.map((p) => {
+            if (p.id === targetId) {
+              // A copy needs fresh ids so the two projects don't share entries.
+              const incoming = moving.map((x) => {
+                const id = keepCopy ? uid() : x.id;
+                return { ...x, id, csl: { ...x.csl, id }, updatedAt: now };
+              });
+              return { ...p, sources: [...p.sources, ...incoming.filter((x) => !p.sources.some((y) => y.id === x.id))], updatedAt: now };
+            }
+            if (p.id === from.id && !keepCopy) return { ...p, sources: p.sources.filter((x) => !ids.includes(x.id)), updatedAt: now };
+            return p;
+          }),
+        };
+      }),
+    /** Moves a source one place earlier or later (the order numbered styles use). */
+    moveItem: (id: string, delta: -1 | 1) =>
+      updateProject((p) => {
+        const i = p.sources.findIndex((x) => x.id === id);
+        const j = i + delta;
+        if (i < 0 || j < 0 || j >= p.sources.length) return p;
+        const sources = [...p.sources];
+        [sources[i], sources[j]] = [sources[j], sources[i]];
+        return { ...p, sources };
+      }),
     restoreItems: (sources: Source[]) =>
       updateProject((p) => ({ ...p, sources: [...p.sources, ...sources.filter((s) => !p.sources.some((x) => x.id === s.id))] })),
   };

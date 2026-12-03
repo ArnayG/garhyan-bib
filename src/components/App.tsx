@@ -5,7 +5,7 @@ import AccountDialog from "./AccountDialog";
 import CiteTabs, { MODES, type CiteMode } from "./CiteTabs";
 import Editor from "./Editor";
 import Entry from "./Entry";
-import ExportPreview from "./ExportPreview";
+import ExportPreview, { DEFAULT_PAPER, withPaper, type PaperSettings } from "./ExportPreview";
 import ImportDialog from "./ImportDialog";
 import StylePicker from "./StylePicker";
 import ThemeToggle from "./ThemeToggle";
@@ -84,6 +84,21 @@ export default function App() {
   const account = useAccount(lib);
   const [accountOpen, setAccountOpen] = useState(false);
   const [preview, setPreview] = useState(false);
+  const [sel, setSel] = useState<{ pid: string; ids: string[]; last?: string }>({ pid: "", ids: [] });
+  const [paper, setPaperState] = useState<PaperSettings>(DEFAULT_PAPER);
+  useEffect(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem("bib:paper") ?? "null");
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- read once after mount (localStorage isn't available during SSR)
+      if (v && typeof v.font === "string") setPaperState({ ...DEFAULT_PAPER, ...v });
+    } catch {}
+  }, []);
+  const setPaper = (p: PaperSettings) => {
+    setPaperState(p);
+    try {
+      localStorage.setItem("bib:paper", JSON.stringify(p));
+    } catch {}
+  };
   const project = lib.project;
   const items = useMemo(() => project?.sources.map((s) => s.csl) ?? [], [project?.sources]);
   const { engine, bib, error: engineError, loading } = useEngine(project?.styleId, project?.locale, items);
@@ -99,13 +114,20 @@ export default function App() {
   const narrow = useNarrow();
   const [picker, setPicker] = useState(false);
   const [importing, setImporting] = useState(false);
-  const [menu, setMenu] = useState<"project" | "export" | null>(null);
+  const [menu, setMenu] = useState<"project" | "export" | "move" | null>(null);
   const [intext, setIntext] = useState<string | null>(null);
   const [fresh, setFresh] = useState<string | null>(null);
   const [toast, setToast] = useState<Toast>(null);
   const [incoming, setIncoming] = useState<Transferred | null>(null);
   const [renaming, setRenaming] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [dragging, setDragging] = useState(false);
+  const [canPaste, setCanPaste] = useState(false);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- feature check after mount
+    setCanPaste(typeof navigator !== "undefined" && !!navigator.clipboard?.readText);
+  }, []);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const showToast = useCallback((msg: string, undo?: () => void) => {
@@ -135,6 +157,36 @@ export default function App() {
     }, 0);
     return () => clearTimeout(t);
   }, [showToast]);
+
+  // Drop PDFs or reference files anywhere on the page.
+  const filesRef = useRef<(f: File[]) => void>(() => {});
+  useEffect(() => {
+    filesRef.current = (f) => void handleFiles(f);
+  });
+  useEffect(() => {
+    let depth = 0;
+    const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes("Files");
+    const enter = (e: DragEvent) => { if (!hasFiles(e)) return; depth++; setDragging(true); };
+    const leave = (e: DragEvent) => { if (!hasFiles(e)) return; depth = Math.max(0, depth - 1); if (!depth) setDragging(false); };
+    const over = (e: DragEvent) => { if (hasFiles(e)) e.preventDefault(); };
+    const drop = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      depth = 0;
+      setDragging(false);
+      filesRef.current(Array.from(e.dataTransfer?.files ?? []));
+    };
+    window.addEventListener("dragenter", enter);
+    window.addEventListener("dragleave", leave);
+    window.addEventListener("dragover", over);
+    window.addEventListener("drop", drop);
+    return () => {
+      window.removeEventListener("dragenter", enter);
+      window.removeEventListener("dragleave", leave);
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("drop", drop);
+    };
+  }, []);
 
   // A project shared through a transfer link.
   useEffect(() => {
@@ -228,8 +280,8 @@ export default function App() {
     setEditing({ item, isNew: true, initialKey: key });
   }
 
-  async function submit() {
-    const q = query.trim();
+  async function submit(override?: string) {
+    const q = (override ?? query).trim();
     if (!q || busy) return;
     setNotice(null);
     setResults(null);
@@ -282,6 +334,59 @@ export default function App() {
     }
   }
 
+  /** PDFs are read in the browser for a DOI, arXiv id, ISBN or title; reference files are imported. */
+  async function handleFiles(files: File[]) {
+    if (!files.length || busy) return;
+    const pdfs = files.filter((f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name));
+    const others = files.filter((f) => !pdfs.includes(f));
+    for (const f of others) {
+      if (f.size > 5_000_000) { setNotice({ text: `${f.name} is too big to import.`, error: true }); continue; }
+      const err = await doImport(await f.text());
+      if (err) setNotice({ text: `${f.name}: ${err}`, error: true });
+    }
+    if (!pdfs.length) return;
+    setMode("auto");
+    setBusy(true);
+    setNotice(null);
+    setResults(null);
+    setProgress(pdfs.length > 1 ? `Reading ${pdfs.length} PDFs…` : "Reading the PDF…");
+    const { readPdf } = await import("@/lib/pdf");
+    const found: { name: string; q: string | null; title?: string }[] = [];
+    for (const f of pdfs) {
+      try {
+        const r = await readPdf(f);
+        const q = r.doi ?? (r.arxiv ? `arXiv:${r.arxiv}` : r.isbn ?? null);
+        const fromName = f.name.replace(/\.pdf$/i, "").replace(/[_-]+/g, " ").trim();
+        found.push({ name: f.name, q, title: r.title ?? (fromName.split(" ").length >= 3 ? fromName : undefined) });
+      } catch {
+        found.push({ name: f.name, q: null });
+      }
+    }
+    setProgress(null);
+    setBusy(false);
+    if (found.length === 1) {
+      const one = found[0];
+      if (one.q || one.title) {
+        setQuery(one.q ?? one.title!);
+        await submit(one.q ?? one.title!);
+        if (!one.q) setNotice({ text: `No DOI in ${one.name}, so we searched its title. Pick the right match.` });
+      } else {
+        setNotice({ text: `Couldn't find a DOI or title in ${one.name}. Enter it by hand instead.`, error: true });
+        openType("article-journal");
+      }
+      return;
+    }
+    const lines = found.map((x) => x.q ?? x.title).filter((x): x is string => !!x);
+    const missing = found.filter((x) => !x.q && !x.title).map((x) => x.name);
+    setBusy(true);
+    try {
+      const { added, failed } = await runBatch(lines);
+      setNotice({ text: `Added ${added} of ${pdfs.length} PDFs.${failed.length + missing.length ? ` Couldn't identify: ${[...missing, ...failed].slice(0, 3).join(", ")}.` : ""}`, error: !!(failed.length + missing.length) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function doImport(text: string): Promise<string | null> {
     const backup = parseBackup(text);
     if (backup) {
@@ -327,13 +432,18 @@ export default function App() {
     return { ...bib, titleStyle };
   }, [bib, project]);
   const entries = rendered?.entries ?? [];
+  const selected = new Set(project && sel.pid === project.id ? sel.ids.filter((id) => project.sources.some((s) => s.id === id)) : []);
+  // Copy and export act on the selection when there is one.
+  const scoped = rendered && selected.size ? { ...rendered, entries: rendered.entries.filter((e) => selected.has(e.id)) } : rendered;
+  const exportBib = scoped ? withPaper(scoped, paper) : scoped;
+  const exportItems = selected.size ? items.filter((it) => selected.has(it.id)) : items;
   const numeric = !!rendered?.format.secondFieldAlign;
   const styleLabel = engine?.info.title ?? project?.styleId ?? "";
 
   async function copyAll(): Promise<boolean> {
-    if (!rendered || !entries.length) return false;
+    if (!exportBib || !exportBib.entries.length) return false;
     const { bibliographyClipboardHtml, bibliographyPlainText } = await import("@/lib/formats/export");
-    const ok = await copyRich(bibliographyClipboardHtml(rendered, { includeTitle: true }), bibliographyPlainText(rendered));
+    const ok = await copyRich(bibliographyClipboardHtml(exportBib, { includeTitle: true }), bibliographyPlainText(exportBib));
     showToast(ok ? "Copied. Paste it into your document." : "Couldn't copy. Try a download instead.");
     return ok;
   }
@@ -346,28 +456,28 @@ export default function App() {
     try {
       switch (kind) {
         case "docx":
-          if (rendered) await download(await f.exportDocx(rendered), `${name}.docx`, "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+          if (exportBib) await download(await f.exportDocx(exportBib), `${name}.docx`, "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
           break;
         case "rtf":
-          if (rendered) await download(f.exportRtf(rendered), `${name}.rtf`, "application/rtf");
+          if (exportBib) await download(f.exportRtf(exportBib), `${name}.rtf`, "application/rtf");
           break;
         case "html":
-          if (rendered) await download(f.exportHtml(rendered), `${name}.html`, "text/html");
+          if (exportBib) await download(f.exportHtml(exportBib), `${name}.html`, "text/html");
           break;
         case "txt":
-          if (rendered) await download(f.bibliographyPlainText(rendered), `${name}.txt`, "text/plain");
+          if (exportBib) await download(f.bibliographyPlainText(exportBib), `${name}.txt`, "text/plain");
           break;
         case "bibtex":
-          await download(f.exportBibtex(items), `${name}.bib`, "application/x-bibtex");
+          await download(f.exportBibtex(exportItems), `${name}.bib`, "application/x-bibtex");
           break;
         case "biblatex":
-          await download(f.exportBiblatex(items), `${name}.bib`, "application/x-bibtex");
+          await download(f.exportBiblatex(exportItems), `${name}.bib`, "application/x-bibtex");
           break;
         case "ris":
-          await download(f.exportRis(items), `${name}.ris`, "application/x-research-info-systems");
+          await download(f.exportRis(exportItems), `${name}.ris`, "application/x-research-info-systems");
           break;
         case "csl":
-          await download(f.exportCslJson(items), `${name}.json`, "application/json");
+          await download(f.exportCslJson(exportItems), `${name}.json`, "application/json");
           break;
         case "gdocs":
           await copyAll();
@@ -398,6 +508,29 @@ export default function App() {
   const detected = query.trim() && !query.includes("\n") ? detectIdentifier(query) : null;
   const lineCount = query.split(/\n+/).filter((s) => s.trim()).length;
   const sourceById = new Map(project.sources.map((s) => [s.id, s]));
+  const shownSet = new Set(entries.map((e) => e.id));
+  const orderIds = [...entries.map((e) => e.id), ...project.sources.filter((s) => !shownSet.has(s.id)).map((s) => s.id)];
+  const allSelected = orderIds.length > 0 && orderIds.every((id) => selected.has(id));
+  const position = new Map(project.sources.map((s, i) => [s.id, i]));
+  const toggleSelect = (id: string, on: boolean, shift: boolean) => {
+    const cur = new Set(selected);
+    if (shift && sel.last && sel.pid === project.id) {
+      // Shift-click selects the whole range, like a file list.
+      const a = orderIds.indexOf(sel.last);
+      const b = orderIds.indexOf(id);
+      if (a >= 0 && b >= 0) for (const x of orderIds.slice(Math.min(a, b), Math.max(a, b) + 1)) on ? cur.add(x) : cur.delete(x);
+    } else if (on) cur.add(id);
+    else cur.delete(id);
+    setSel({ pid: project.id, ids: [...cur], last: id });
+  };
+  function moveSelected(targetId: string | null, name: string) {
+    if (!project) return;
+    const ids = [...selected];
+    lib.transferItems(ids, targetId ?? { newName: name });
+    setMenu(null);
+    setSel({ pid: project.id, ids: [] });
+    showToast(`Moved ${ids.length} source${ids.length === 1 ? "" : "s"} to ${name}.`);
+  }
   const shownIds = new Set(entries.map((e) => e.id));
   const omitted = rendered ? project.sources.filter((s) => !shownIds.has(s.id)) : [];
 
@@ -554,6 +687,26 @@ export default function App() {
               autoComplete="off"
               spellCheck={false}
             />
+            {canPaste && !query && !busy && (
+              <button
+                type="button"
+                className="icon-btn paste-btn"
+                aria-label="Paste from clipboard and cite"
+                title="Paste and cite"
+                onClick={async () => {
+                  try {
+                    const t = (await navigator.clipboard.readText()).trim();
+                    if (!t) return showToast("The clipboard is empty.");
+                    setQuery(t);
+                    await submit(t);
+                  } catch {
+                    showToast("Allow clipboard access, or paste with Ctrl+V / ⌘V.");
+                  }
+                }}
+              >
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 4.5h6v2.5H9zM9 5.5H6.5v15h11v-15H15" /></svg>
+              </button>
+            )}
             <button type="submit" className="btn primary" disabled={busy || !query.trim()}>
               {busy ? <span className="spin" aria-label="Looking up" /> : "Cite"}
             </button>
@@ -574,7 +727,20 @@ export default function App() {
             <button type="button" className="link-btn" onClick={() => openType(modeInfo.manualKey)}>
               Enter manually
             </button>
+            <button type="button" className="link-btn" onClick={() => fileRef.current?.click()}>Upload PDF</button>
             <button type="button" className="link-btn" onClick={() => setImporting(true)}>Import</button>
+            <input
+              ref={fileRef}
+              type="file"
+              hidden
+              multiple
+              accept=".pdf,application/pdf,.bib,.ris,.json,.nbib,.txt,.enw"
+              onChange={(e) => {
+                const f = Array.from(e.target.files ?? []);
+                e.target.value = "";
+                void handleFiles(f);
+              }}
+            />
           </div>
 
           {notice && <div className={`notice${notice.error ? " error" : ""}`} role="status">{notice.text}</div>}
@@ -621,13 +787,50 @@ export default function App() {
         </div>
 
         <section aria-labelledby="bib-title">
-          <div className="bib-head">
+          <div className={`bib-head${selected.size ? " selecting" : ""}`}>
+            {project.sources.length > 0 && (
+              <input
+                type="checkbox"
+                className="pick"
+                aria-label={allSelected ? "Clear selection" : "Select all sources"}
+                title={allSelected ? "Clear selection" : "Select all"}
+                checked={allSelected}
+                ref={(el) => {
+                  if (el) el.indeterminate = selected.size > 0 && !allSelected;
+                }}
+                onChange={() => setSel({ pid: project.id, ids: allSelected ? [] : orderIds })}
+              />
+            )}
             <h2 id="bib-title">
               {rendered?.title ?? "Bibliography"}
               <span className="count">{project.sources.length}</span>
             </h2>
-            <button type="button" className="btn small" onClick={() => setPreview(true)} disabled={!entries.length}>Copy all</button>
-            <button type="button" className="btn small primary" onClick={() => setPreview(true)} disabled={!entries.length}>Export</button>
+            {selected.size > 0 ? (
+              <div className="bulk" role="toolbar" aria-label="Selected sources">
+                <span className="n">{selected.size} selected</span>
+                <button type="button" className="btn small" onClick={() => setPreview(true)} disabled={!scoped?.entries.length}>Copy</button>
+                <button type="button" className="btn small primary" onClick={() => setPreview(true)} disabled={!scoped?.entries.length}>Export</button>
+                <div className="menu-wrap">
+                  <button type="button" className="btn small" aria-haspopup="menu" aria-expanded={menu === "move"} onClick={() => setMenu(menu === "move" ? null : "move")}>Move to ▾</button>
+                  {menu === "move" && (
+                    <div className="menu" role="menu">
+                      <div className="menu-label">Move {selected.size} to</div>
+                      {lib.projects.filter((p) => p.id !== project.id).map((p) => (
+                        <button key={p.id} type="button" role="menuitem" onClick={() => moveSelected(p.id, p.name)}>{p.name} <span style={{ color: "var(--faint)" }}>· {p.sources.length}</span></button>
+                      ))}
+                      <button type="button" role="menuitem" onClick={() => moveSelected(null, `Bibliography ${lib.projects.length + 1}`)}>New project</button>
+                    </div>
+                  )}
+                </div>
+                <button type="button" className="btn small" onClick={() => { remove([...selected]); setSel({ pid: project.id, ids: [] }); }}>Delete</button>
+                <button type="button" className="link-btn" onClick={() => setSel({ pid: project.id, ids: [] })}>Clear</button>
+              </div>
+            ) : (
+              <>
+                <button type="button" className="btn small" onClick={() => setPreview(true)} disabled={!entries.length}>Copy all</button>
+                <button type="button" className="btn small primary" onClick={() => setPreview(true)} disabled={!entries.length}>Export</button>
+              </>
+            )}
           </div>
 
           {engineError && <div className="notice error">{engineError}</div>}
@@ -655,6 +858,11 @@ export default function App() {
                     onToggleIntext={() => setIntext(intext === e.id ? null : e.id)}
                     onEdit={() => setEditing({ item: src.csl, isNew: false })}
                     onDelete={() => remove([e.id])}
+                    selected={selected.has(e.id)}
+                    onSelect={(on, shift) => toggleSelect(e.id, on, shift)}
+                    onMove={numeric && typeof src.csl._preformatted !== "string" ? (d) => lib.moveItem(e.id, d) : undefined}
+                    canUp={(position.get(e.id) ?? 0) > 0}
+                    canDown={(position.get(e.id) ?? 0) < project.sources.length - 1}
                     onCopy={async () => {
                       const ok = await copyRich(e.html, e.text);
                       showToast(ok ? "Citation copied." : "Couldn't copy.");
@@ -693,6 +901,8 @@ export default function App() {
                       onToggleIntext={() => setIntext(intext === src.id ? null : src.id)}
                       onEdit={() => setEditing({ item: src.csl, isNew: false })}
                       onDelete={() => remove([src.id])}
+                      selected={selected.has(src.id)}
+                      onSelect={(on, shift) => toggleSelect(src.id, on, shift)}
                       onCopy={async () => {
                         const ok = await copyRich(html, html.replace(/<[^>]+>/g, ""));
                         showToast(ok ? "Citation copied." : "Couldn't copy.");
@@ -715,6 +925,15 @@ export default function App() {
         <a href="https://arnay.garhyan.com">Made by Arnay Garhyan</a>
         <ThemeToggle />
       </footer>
+
+      {dragging && (
+        <div className="drop-overlay" aria-hidden="true">
+          <div>
+            <strong>Drop to cite</strong>
+            <span>PDFs are read on your device for their DOI or title. BibTeX, RIS and CSL-JSON files are imported.</span>
+          </div>
+        </div>
+      )}
 
       {editing && (
         <Editor
@@ -753,7 +972,12 @@ export default function App() {
       )}
 
       {preview && rendered && (
-        <ExportPreview bib={rendered} onCopy={copyAll} onExport={exportAs} onClose={() => setPreview(false)} />
+        <ExportPreview
+          bib={exportBib!}
+          paper={paper}
+          onPaper={setPaper}
+          scope={selected.size ? `${selected.size} selected source${selected.size === 1 ? "" : "s"}` : undefined}
+          onCopy={copyAll} onExport={exportAs} onClose={() => setPreview(false)} />
       )}
 
       {accountOpen && (
