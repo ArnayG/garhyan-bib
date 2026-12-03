@@ -329,7 +329,9 @@ export function sanitizeHtml(html: string): string {
       if (style && style.split(";").filter(Boolean).every((s) => ALLOWED_STYLE.test(s.trim()))) keep += ` style="${style}"`;
       return `<${t}${keep}>`;
     })
-    .replace(/<(?![a-z/])/gi, "&lt;");
+    // Escape any "<" that doesn't open one of the clean tags emitted above, so a broken
+    // fragment ("<scr") can't join up with markup that follows it.
+    .replace(/<(?!\/?(?:i|b|em|strong|sup|sub|span|div|br)(?: class="csl-[a-z -]+")?(?: style="[^"<>]*")?>)/gi, "&lt;");
 }
 
 function decodeEntities(s: string): string {
