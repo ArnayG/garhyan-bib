@@ -1,8 +1,10 @@
 "use client";
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AccountDialog from "./AccountDialog";
 import Editor from "./Editor";
 import Entry from "./Entry";
+import ExportPreview from "./ExportPreview";
 import ImportDialog from "./ImportDialog";
 import StylePicker from "./StylePicker";
 import ThemeToggle from "./ThemeToggle";
@@ -67,6 +69,7 @@ export default function App() {
   const lib = useLibrary();
   const account = useAccount(lib);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [preview, setPreview] = useState(false);
   const project = lib.project;
   const items = useMemo(() => project?.sources.map((s) => s.csl) ?? [], [project?.sources]);
   const { engine, bib, error: engineError, loading } = useEngine(project?.styleId, project?.locale, items);
@@ -266,11 +269,12 @@ export default function App() {
   const numeric = !!rendered?.format.secondFieldAlign;
   const styleLabel = engine?.info.title ?? project?.styleId ?? "";
 
-  async function copyAll() {
-    if (!rendered || !entries.length) return;
+  async function copyAll(): Promise<boolean> {
+    if (!rendered || !entries.length) return false;
     const { bibliographyClipboardHtml, bibliographyPlainText } = await import("@/lib/formats/export");
-    const ok = await copyRich(bibliographyClipboardHtml(rendered), bibliographyPlainText(rendered));
-    showToast(ok ? "Copied. Paste it into your document." : "Couldn't copy. Try exporting instead.");
+    const ok = await copyRich(bibliographyClipboardHtml(rendered, { includeTitle: true }), bibliographyPlainText(rendered));
+    showToast(ok ? "Copied. Paste it into your document." : "Couldn't copy. Try a download instead.");
+    return ok;
   }
 
   async function exportAs(kind: string) {
@@ -308,6 +312,10 @@ export default function App() {
           await copyAll();
           window.open("https://docs.new", "_blank", "noopener");
           break;
+        case "pdf":
+          setPreview(false);
+          setTimeout(() => window.print(), 50);
+          break;
       }
     } catch {
       showToast("Export failed. Try another format.");
@@ -335,7 +343,7 @@ export default function App() {
   return (
     <div className="app">
       <header className="top">
-        <a className="brand" href="/">Bib</a>
+        <Link className="brand" href="/">Bib</Link>
         <span className="spacer" />
         {account.configured && (
           <button type="button" className="link-btn" onClick={() => setAccountOpen(true)}>
@@ -538,29 +546,8 @@ export default function App() {
               {rendered?.title ?? "Bibliography"}
               <span className="count">{project.sources.length}</span>
             </h2>
-            <button type="button" className="btn small" onClick={copyAll} disabled={!entries.length}>Copy all</button>
-            <div className="menu-wrap">
-              <button type="button" className="btn small" aria-haspopup="menu" aria-expanded={menu === "export"} disabled={!project.sources.length} onClick={() => setMenu(menu === "export" ? null : "export")}>
-                Export <span className="caret">▼</span>
-              </button>
-              {menu === "export" && (
-                <div className="menu" role="menu">
-                  <div className="menu-label">Formatted</div>
-                  <button type="button" role="menuitem" onClick={() => exportAs("docx")}>Word (.docx)</button>
-                  <button type="button" role="menuitem" onClick={() => exportAs("gdocs")}>Google Docs</button>
-                  <button type="button" role="menuitem" onClick={() => exportAs("rtf")}>Rich text (.rtf)</button>
-                  <button type="button" role="menuitem" onClick={() => exportAs("html")}>Web page (.html)</button>
-                  <button type="button" role="menuitem" onClick={() => exportAs("txt")}>Plain text (.txt)</button>
-                  <button type="button" role="menuitem" onClick={() => { setMenu(null); window.print(); }}>Print or save as PDF</button>
-                  <hr />
-                  <div className="menu-label">For reference managers</div>
-                  <button type="button" role="menuitem" onClick={() => exportAs("bibtex")}>BibTeX (.bib)</button>
-                  <button type="button" role="menuitem" onClick={() => exportAs("biblatex")}>BibLaTeX (.bib)</button>
-                  <button type="button" role="menuitem" onClick={() => exportAs("ris")}>RIS (Zotero, EndNote, Mendeley)</button>
-                  <button type="button" role="menuitem" onClick={() => exportAs("csl")}>CSL-JSON</button>
-                </div>
-              )}
-            </div>
+            <button type="button" className="btn small" onClick={() => setPreview(true)} disabled={!entries.length}>Copy all</button>
+            <button type="button" className="btn small primary" onClick={() => setPreview(true)} disabled={!entries.length}>Export</button>
           </div>
 
           {engineError && <div className="notice error">{engineError}</div>}
@@ -682,6 +669,10 @@ export default function App() {
           onLocale={(l) => lib.setLocale(l)}
           onClose={() => setPicker(false)}
         />
+      )}
+
+      {preview && rendered && (
+        <ExportPreview bib={rendered} onCopy={copyAll} onExport={exportAs} onClose={() => setPreview(false)} />
       )}
 
       {accountOpen && (

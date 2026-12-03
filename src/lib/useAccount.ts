@@ -28,7 +28,9 @@ export function useAccount(lib: Library) {
   const lastSent = useRef<string>("");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const libRef = useRef(lib);
-  libRef.current = lib;
+  useEffect(() => {
+    libRef.current = lib;
+  });
 
   useEffect(() => {
     fetch("/api/auth")

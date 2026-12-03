@@ -43,7 +43,6 @@ export default function StylePicker({ styleId, locale, onPick, onLocale, onClose
     return searchStyles(q, index, 60).map((s) => ({ id: s.id, title: s.title, sub: s.dependent ? "Journal style" : undefined }));
   }, [q, index]);
 
-  useEffect(() => setActive(0), [q]);
   useEffect(() => {
     list.current?.querySelector<HTMLElement>(`[data-i="${active}"]`)?.scrollIntoView({ block: "nearest" });
   }, [active]);
@@ -61,7 +60,10 @@ export default function StylePicker({ styleId, locale, onPick, onLocale, onClose
             className="search-input"
             placeholder={index ? `Search ${index.length.toLocaleString()} styles, e.g. Nature, IEEE, Harvard` : "Search styles"}
             value={q}
-            onChange={(e) => setQ(e.target.value)}
+            onChange={(e) => {
+              setQ(e.target.value);
+              setActive(0);
+            }}
             onKeyDown={(e) => {
               if (e.key === "ArrowDown") { e.preventDefault(); setActive((a) => Math.min(a + 1, rows.length - 1)); }
               else if (e.key === "ArrowUp") { e.preventDefault(); setActive((a) => Math.max(a - 1, 0)); }

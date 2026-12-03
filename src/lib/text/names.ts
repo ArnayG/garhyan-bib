@@ -322,7 +322,7 @@ export function parseName(raw: string): CslName {
     return build(givenPart, [...trail, ...famToks].join(" "), suffix);
   }
 
-  let tokens = s.split(/\s+/);
+  const tokens = s.split(/\s+/);
   let suffix: string | undefined;
   while (tokens.length > 2 && isSuffixToken(tokens[tokens.length - 1])) {
     suffix = formatSuffix(tokens.pop()!);

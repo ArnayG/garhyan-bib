@@ -307,7 +307,8 @@ function tokenize(s: string): Tok[] {
       toks.push({ raw, kind: "punct", pre: raw, core: "", post: "", nocase: nocaseDepth > 0 });
       continue;
     }
-    let pre = raw.slice(0, a), core = raw.slice(a, b), post = raw.slice(b);
+    const pre = raw.slice(0, a);
+    let core = raw.slice(a, b), post = raw.slice(b);
     // Keep the final period of initialisms with the word ("U.S." not "U.S" + ".").
     if (post.startsWith(".") && /^([A-Za-z]\.)+[A-Za-z]$/.test(core)) {
       core += ".";

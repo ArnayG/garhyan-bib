@@ -50,6 +50,8 @@ export function useLibrary() {
   const ready = useRef(false);
 
   useEffect(() => {
+    // Reading localStorage has to wait until after hydration.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setState(load());
     ready.current = true;
     // Keep tabs in sync.

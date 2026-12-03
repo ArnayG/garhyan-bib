@@ -90,7 +90,7 @@ function parseNumeric(s: string): Parts | undefined {
 
 function parseWords(s: string): Parts | undefined {
   // Drop time-of-day and zone: "10:00:00 GMT", "3:45 PM ET", "10.30am"
-  let t = s
+  const t = s
     .replace(/\b\d{1,2}[:.]\d{2}(?::\d{2})?(?:\.\d+)?\s*(?:a\.?m\.?|p\.?m\.?)?(?:\s*(?:[+-]\d{2}:?\d{2}|\(?[A-Z]{1,5}\)?|z))?/gi, " ")
     .replace(/\b\d{1,2}\s*(?:a\.?m\.?|p\.?m\.?)(?=\s|$)/gi, " ")
     .replace(/\b(?:gmt|utc)(?:[+-]\d{1,4}(?::\d{2})?)?\b/gi, " ")

@@ -18,6 +18,7 @@ export function useEngine(styleId: string | undefined, locale: string | undefine
   useEffect(() => {
     if (!styleId) return;
     current.current = key;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setLoading(true);
     setError(null);
     CiteEngine.create(styleId, locale || undefined)
@@ -37,6 +38,7 @@ export function useEngine(styleId: string | undefined, locale: string | undefine
     if (!engine) return;
     try {
       engine.setItems(items);
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setBib(engine.bibliography());
       setError(null);
     } catch (err) {
