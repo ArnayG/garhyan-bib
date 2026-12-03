@@ -5,7 +5,7 @@
  * so a missing translation never shows a blank. Placeholders look like {n}.
  * Citation language is separate (each project's locale).
  */
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import parts from "./parts";
 
 export type Lang = "en" | "es" | "pt";
@@ -24,6 +24,8 @@ for (const p of parts) {
 
 let current: Lang = "en";
 const listeners = new Set<() => void>();
+const notify = () => listeners.forEach((fn) => fn());
+const setDocumentLang = (l: Lang) => (document.documentElement.lang = l === "pt" ? "pt-BR" : l);
 
 function detect(): Lang {
   try {
@@ -39,11 +41,11 @@ function start() {
   if (started || typeof window === "undefined") return;
   started = true;
   current = detect();
-  document.documentElement.lang = current === "pt" ? "pt-BR" : current;
+  setDocumentLang(current);
   window.addEventListener("storage", (e) => {
     if (e.key === KEY) {
       current = detect();
-      listeners.forEach((l) => l());
+      notify();
     }
   });
 }
@@ -53,17 +55,19 @@ export function setLang(l: Lang) {
   try {
     localStorage.setItem(KEY, l);
   } catch {}
-  if (typeof document !== "undefined") document.documentElement.lang = l === "pt" ? "pt-BR" : l;
-  listeners.forEach((fn) => fn());
+  if (typeof document !== "undefined") setDocumentLang(l);
+  notify();
 }
 
-export function getLang(): Lang {
+function getLang(): Lang {
   start();
   return current;
 }
 
 type Pattern = { re: RegExp; names: string[]; to: string };
 const PATTERNS: Partial<Record<"es" | "pt", Pattern[]>> = {};
+/** Results of byPattern, including misses, so each text is matched against the patterns once. */
+const MATCHED: Record<"es" | "pt", Map<string, string | undefined>> = { es: new Map(), pt: new Map() };
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
@@ -72,6 +76,15 @@ const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  * are carried over into the translation.
  */
 function byPattern(lang: "es" | "pt", text: string): string | undefined {
+  const seen = MATCHED[lang];
+  if (seen.has(text)) return seen.get(text);
+  if (seen.size > 2000) seen.clear();
+  const result = matchPattern(lang, text);
+  seen.set(text, result);
+  return result;
+}
+
+function matchPattern(lang: "es" | "pt", text: string): string | undefined {
   const list = (PATTERNS[lang] ??= Object.entries(DICT[lang])
     .filter(([en]) => /\{\w+\}/.test(en))
     .map(([en, to]) => {
@@ -98,11 +111,6 @@ export function translate(lang: Lang, en: string, vars?: Record<string, string |
   return s;
 }
 
-/** Plain function for code outside components (reads the current language). */
-export function t(en: string, vars?: Record<string, string | number>): string {
-  return translate(getLang(), en, vars);
-}
-
 const subscribe = (fn: () => void) => {
   start();
   listeners.add(fn);
@@ -114,10 +122,10 @@ export function useLang(): Lang {
   return useSyncExternalStore(subscribe, getLang, () => "en");
 }
 
-/** Hook returning a translate function bound to the current language. */
+/** Hook returning a translate function bound to the current language (stable while it stays the same). */
 export function useT() {
   const lang = useLang();
-  return (en: string, vars?: Record<string, string | number>) => translate(lang, en, vars);
+  return useCallback((en: string, vars?: Record<string, string | number>) => translate(lang, en, vars), [lang]);
 }
 
 /** For the completeness test. */

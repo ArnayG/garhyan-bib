@@ -4,8 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { CiteEngine } from "./cite/engine";
 import type { CslItem } from "./types";
 
-export type RenderedEntry = { id: string; html: string; text: string };
-export type Rendered = ReturnType<CiteEngine["bibliography"]>;
+type Rendered = ReturnType<CiteEngine["bibliography"]>;
 
 export function useEngine(styleId: string | undefined, locale: string | undefined, items: CslItem[]) {
   const [engine, setEngine] = useState<CiteEngine | null>(null);
