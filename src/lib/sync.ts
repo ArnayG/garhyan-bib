@@ -17,9 +17,11 @@ export function mergeLibraries(a: Library, b: Library): Library {
     const cur = byId.get(p.id);
     if (!cur || (p.updatedAt ?? 0) > (cur.updatedAt ?? 0)) byId.set(p.id, p);
   }
-  const projects = [...byId.values()]
+  let projects = [...byId.values()]
     .filter((p) => !(deleted[p.id] && deleted[p.id] >= (p.updatedAt ?? 0)))
     .sort((x, y) => (x.createdAt ?? 0) - (y.createdAt ?? 0));
+  // Each new browser starts with an empty "My bibliography"; don't let those pile up next to real projects.
+  if (projects.some((p) => !isBlankStarter(p))) projects = projects.filter((p) => !isBlankStarter(p));
   // Keep tombstones for 90 days.
   const cutoff = Date.now() - 90 * 24 * 3600 * 1000;
   for (const [id, t] of Object.entries(deleted)) if (t < cutoff) delete deleted[id];
@@ -27,6 +29,11 @@ export function mergeLibraries(a: Library, b: Library): Library {
 }
 
 /** Loose shape check for libraries coming from the network or storage. */
+/** The untouched project a new browser starts with. */
+export function isBlankStarter(p: Project): boolean {
+  return p.sources.length === 0 && p.name === "My bibliography" && p.createdAt === p.updatedAt;
+}
+
 export function isLibrary(x: unknown): x is Library {
   if (!x || typeof x !== "object") return false;
   const l = x as Library;

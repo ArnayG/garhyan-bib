@@ -38,8 +38,33 @@ export function kv(): KV {
   if (client) return client;
   const { url, token } = env();
   if (!url || !token) throw new Error("Accounts aren't set up on this server.");
-  client = new Redis({ url, token, automaticDeserialization: false }) as unknown as KV;
+  const redis = new Redis({ url, token, automaticDeserialization: false });
+  client = {
+    get: (k) => redis.get<string>(k),
+    set: (k, v, o) => (o?.ex && o.nx ? redis.set(k, v, { ex: o.ex, nx: true }) : o?.ex ? redis.set(k, v, { ex: o.ex }) : o?.nx ? redis.set(k, v, { nx: true }) : redis.set(k, v)),
+    del: (...keys) => redis.del(...keys),
+    incr: (k) => redis.incr(k),
+    expire: (k, s) => redis.expire(k, s),
+    hset: (k, v) => redis.hset(k, v),
+    // Without automatic deserialization the client hands back Redis's flat [field, value, ...] reply.
+    hgetall: async (k) => toRecord(await redis.hgetall(k)),
+  };
   return client;
+}
+
+export function toRecord(raw: unknown): Record<string, string> | null {
+  if (raw == null) return null;
+  if (Array.isArray(raw)) {
+    if (!raw.length) return null;
+    const out: Record<string, string> = {};
+    for (let i = 0; i + 1 < raw.length; i += 2) out[String(raw[i])] = String(raw[i + 1]);
+    return out;
+  }
+  if (typeof raw === "object") {
+    const entries = Object.entries(raw as Record<string, unknown>);
+    return entries.length ? Object.fromEntries(entries.map(([k, v]) => [k, String(v)])) : null;
+  }
+  return null;
 }
 
 /** Swap in another store (tests). */

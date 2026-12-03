@@ -66,3 +66,13 @@ describe("accounts", () => {
     expect(await rateLimit("t", 3, 60)).toBe(false);
   });
 });
+
+describe("toRecord", () => {
+  it("turns Redis's flat HGETALL reply into an object", async () => {
+    const { toRecord } = await import("../db");
+    expect(toRecord(["username", "bob", "passwordHash", "x"])).toEqual({ username: "bob", passwordHash: "x" });
+    expect(toRecord([])).toBe(null);
+    expect(toRecord(null)).toBe(null);
+    expect(toRecord({ a: 1 })).toEqual({ a: "1" });
+  });
+});

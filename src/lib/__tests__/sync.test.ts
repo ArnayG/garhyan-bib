@@ -17,3 +17,17 @@ describe("mergeLibraries", () => {
     expect(m.deleted.a).toBe(now);
   });
 });
+
+describe("blank starter projects", () => {
+  const starter = (id: string, t: number) => ({ id, name: "My bibliography", styleId: "apa", locale: "", sources: [], createdAt: t, updatedAt: t });
+  it("drops untouched starters when real projects exist", () => {
+    const real = { ...starter("r", 1), name: "Thesis", updatedAt: 5 };
+    const m = mergeLibraries({ projects: [starter("a", 2)], deleted: {} }, { projects: [real, starter("b", 3)], deleted: {} });
+    expect(m.projects.map((p) => p.id)).toEqual(["r"]);
+  });
+  it("keeps a starter when it's the only project, and keeps renamed or edited ones", () => {
+    expect(mergeLibraries({ projects: [starter("a", 2)], deleted: {} }, { projects: [], deleted: {} }).projects).toHaveLength(1);
+    const touched = { ...starter("t", 2), updatedAt: 9 };
+    expect(mergeLibraries({ projects: [touched], deleted: {} }, { projects: [{ ...starter("r", 1), name: "X" }], deleted: {} }).projects.map((p) => p.id)).toEqual(["r", "t"]);
+  });
+});

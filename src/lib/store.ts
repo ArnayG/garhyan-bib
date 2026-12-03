@@ -87,11 +87,8 @@ export function useLibrary() {
     (remote: SyncLibrary) =>
       update((s) => {
         const merged = mergeLibraries({ projects: s.projects, deleted: s.deleted ?? {} }, remote);
-        // A brand-new, untouched starter project shouldn't sit next to the account's projects.
+        // mergeLibraries already drops untouched starter projects when there are real ones.
         let projects = merged.projects;
-        if (projects.length > 1) {
-          projects = projects.filter((p) => !(p.sources.length === 0 && p.name === "My bibliography" && p.createdAt === p.updatedAt && !remote.projects.some((r) => r.id === p.id)));
-        }
         if (!projects.length) projects = [newProject()];
         const currentId = projects.some((p) => p.id === s.currentId) ? s.currentId : projects[0].id;
         return { projects, currentId, deleted: merged.deleted };
