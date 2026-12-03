@@ -140,6 +140,14 @@ const PROPER_PHRASES: string[][] = [
   "federal reserve", "pentagon", "capitol hill", "downing street", "tiananmen square", "arab spring",
 ].map((p) => p.split(" "));
 
+/** PROPER_PHRASES keyed by their first word. */
+const PHRASES_BY_FIRST = new Map<string, string[][]>();
+for (const ph of PROPER_PHRASES) {
+  const list = PHRASES_BY_FIRST.get(ph[0]);
+  if (list) list.push(ph);
+  else PHRASES_BY_FIRST.set(ph[0], [ph]);
+}
+
 /** Directional/locational modifiers that are part of a proper name when followed by one ("South Asian"). */
 const PLACE_MODIFIERS = set("north south east west northern southern eastern western central northeast northwest southeast southwest northeastern northwestern southeastern southwestern upper lower greater saint st san santa sub-saharan");
 
@@ -170,8 +178,19 @@ function stems(w: string): string[] {
   return out.filter((s) => s.length >= 2);
 }
 
+const commonWordMemo = new Map<string, boolean>();
+
 /** True if `word` (any case) is an ordinary English word (so a capital on it is not meaningful). */
 export function isCommonWord(word: string): boolean {
+  let hit = commonWordMemo.get(word);
+  if (hit === undefined) {
+    if (commonWordMemo.size >= 20000) commonWordMemo.clear();
+    commonWordMemo.set(word, (hit = checkCommonWord(word)));
+  }
+  return hit;
+}
+
+function checkCommonWord(word: string): boolean {
   let w = word.toLowerCase().replace(/[’']s?$/, "");
   w = w.replace(/^[^a-z]+|[^a-z]+$/g, "");
   if (!w || NOT_COMMON.has(w) || (properNouns().has(w) && !COMMON_DESPITE_PROPER.has(w))) return false;
@@ -501,7 +520,10 @@ function properNameMask(words: WordInfo[]): boolean[] {
 
   // Known phrases ("United States").
   for (let i = 0; i < n; i++) {
-    for (const ph of PROPER_PHRASES) {
+    const raw0 = cores[i].toLowerCase();
+    const candidates = PHRASES_BY_FIRST.get(raw0) ?? [];
+    const alt = lc[i] !== raw0 ? PHRASES_BY_FIRST.get(lc[i]) : undefined;
+    for (const ph of alt ? [...candidates, ...alt] : candidates) {
       if (i + ph.length > n) continue;
       let ok = true;
       for (let k = 0; k < ph.length && ok; k++) {

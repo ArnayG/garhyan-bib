@@ -50,8 +50,7 @@ export async function POST(req: Request) {
       }
       case "login": {
         const name = normalizeUsername(username);
-        const okIp = await rateLimit(`login-ip:${ip}`, 30, 900);
-        const okUser = await rateLimit(`login-user:${name}`, 10, 900);
+        const [okIp, okUser] = await Promise.all([rateLimit(`login-ip:${ip}`, 30, 900), rateLimit(`login-user:${name}`, 10, 900)]);
         if (!okIp || !okUser) return json({ error: "Too many attempts. Wait 15 minutes and try again." }, 429);
         const user = await checkLogin(name, password);
         if (!user) return json({ error: "Wrong username or password." }, 401);
@@ -65,13 +64,12 @@ export async function POST(req: Request) {
         return json({ ok: true });
       }
       case "password": {
-        const { user } = await currentUser();
+        const { user, token } = await currentUser();
         if (!user) return json({ error: "Sign in first." }, 401);
         if (!(await rateLimit(`pw:${user.id}`, 10, 900))) return json({ error: "Too many attempts. Try again later." }, 429);
         const err = await changePassword(user.id, password, typeof body.newPassword === "string" ? body.newPassword : "");
         if (err) return json({ error: err }, 400);
         // Other devices are now signed out; keep this one signed in with a fresh session.
-        const { token } = await currentUser();
         await endSession(token);
         await setSessionCookie(await createSession(user.id));
         return json({ ok: true });
@@ -85,8 +83,7 @@ export async function POST(req: Request) {
         } else if (normalizeUsername(typeof body.confirm === "string" ? body.confirm : "") !== user.username) {
           return json({ error: "Type your username to confirm." }, 400);
         }
-        await removeAccount(user);
-        await endSession(token);
+        await Promise.all([removeAccount(user), endSession(token)]);
         await clearSessionCookie();
         return json({ ok: true });
       }

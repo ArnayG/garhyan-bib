@@ -124,15 +124,16 @@ async function openLibrary(isbn13: string, isbn10: string | undefined, timeoutMs
     if (r.ok) edition = r.data;
   }
   if (!data && !edition) return undefined;
+  const followUpMs = Math.min(timeoutMs, 3000);
   let authors = (data?.authors ?? []).map((a) => a.name ?? "").filter(Boolean);
   if (!authors.length && edition) {
     // Resolve author keys from the edition, or else from the work.
     let keysList = (edition.authors ?? []).map((a) => a.key);
     if (!keysList.length && edition.works?.[0]?.key) {
-      const w = await apiJson<{ authors?: { author?: { key: string } }[] }>(`https://openlibrary.org${edition.works[0].key}.json`, { timeoutMs: 3000 });
+      const w = await apiJson<{ authors?: { author?: { key: string } }[] }>(`https://openlibrary.org${edition.works[0].key}.json`, { timeoutMs: followUpMs });
       keysList = (w.data?.authors ?? []).map((a) => a.author?.key ?? "").filter(Boolean);
     }
-    const res = await Promise.all(keysList.slice(0, 8).map((k) => apiJson<{ name?: string; personal_name?: string }>(`https://openlibrary.org${k}.json`, { timeoutMs: 3000 })));
+    const res = await Promise.all(keysList.slice(0, 8).map((k) => apiJson<{ name?: string; personal_name?: string }>(`https://openlibrary.org${k}.json`, { timeoutMs: followUpMs })));
     authors = res.map((r) => r.data?.name ?? r.data?.personal_name ?? "").filter(Boolean);
   }
   return { data, edition, authors };
