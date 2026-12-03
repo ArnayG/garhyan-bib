@@ -69,7 +69,12 @@ export async function POST(req: Request) {
         if (!user) return json({ error: "Sign in first." }, 401);
         if (!(await rateLimit(`pw:${user.id}`, 10, 900))) return json({ error: "Too many attempts. Try again later." }, 429);
         const err = await changePassword(user.id, password, typeof body.newPassword === "string" ? body.newPassword : "");
-        return err ? json({ error: err }, 400) : json({ ok: true });
+        if (err) return json({ error: err }, 400);
+        // Other devices are now signed out; keep this one signed in with a fresh session.
+        const { token } = await currentUser();
+        await endSession(token);
+        await setSessionCookie(await createSession(user.id));
+        return json({ ok: true });
       }
       case "delete": {
         const { user, token } = await currentUser();

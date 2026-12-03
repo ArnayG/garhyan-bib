@@ -62,22 +62,30 @@ export async function changePassword(userId: string, current: string, next: stri
   if (rec.passwordHash && !(await verifyPassword(current, rec.passwordHash))) return "Your current password is wrong.";
   const bad = passwordProblem(next, rec.username);
   if (bad) return bad;
-  await kv().hset(`user:${userId}`, { passwordHash: await hashPassword(next) });
+  // Bumping the session version signs out every other device (see sessionUser).
+  await kv().hset(`user:${userId}`, { passwordHash: await hashPassword(next), sv: String(Number(rec.sv ?? 0) + 1) });
   return null;
 }
 
-/** Creates a session and returns the raw token for the cookie. Only its hash is stored. */
+/**
+ * Creates a session and returns the raw token for the cookie. Only its hash is
+ * stored, together with the account's session version at the time.
+ */
 export async function createSession(userId: string): Promise<string> {
   const token = randomBytes(32).toString("base64url");
-  await kv().set(`sess:${sha256(token)}`, userId, { ex: SESSION_TTL });
+  const rec = await kv().hgetall(`user:${userId}`);
+  await kv().set(`sess:${sha256(token)}`, `${userId}:${rec?.sv ?? "0"}`, { ex: SESSION_TTL });
   return token;
 }
 
 export async function sessionUser(token: string | undefined): Promise<User | null> {
   if (!token || token.length > 200) return null;
-  const id = await kv().get(`sess:${sha256(token)}`);
-  if (!id) return null;
+  const raw = await kv().get(`sess:${sha256(token)}`);
+  if (!raw) return null;
+  // Sessions made before versioning have no ":<version>" and count as version 0.
+  const [id, sv = "0"] = String(raw).split(":");
   const rec = await kv().hgetall(`user:${id}`);
+  if (rec && (rec.sv ?? "0") !== sv) return null;
   return rec?.username ? { id, username: rec.username, google: !!rec.google, hasPassword: !!rec.passwordHash, email: rec.email || undefined } : null;
 }
 

@@ -52,6 +52,23 @@ describe("accounts", () => {
     await endSession(token);
     expect(await sessionUser(token)).toBeNull();
   });
+  it("signs out other devices when the password changes", async () => {
+    const { user } = await createUser("hank", "first password!");
+    const laptop = await createSession(user!.id);
+    const phone = await createSession(user!.id);
+    expect(await sessionUser(phone)).not.toBeNull();
+    expect(await changePassword(user!.id, "first password!", "second password!")).toBeNull();
+    expect(await sessionUser(laptop)).toBeNull();
+    expect(await sessionUser(phone)).toBeNull();
+    const fresh = await createSession(user!.id);
+    expect(await sessionUser(fresh)).toMatchObject({ username: "hank" });
+  });
+  it("keeps sessions made before versioning valid", async () => {
+    const { user } = await createUser("ivy", "first password!");
+    const { createHash } = await import("node:crypto");
+    await store.set(`sess:${createHash("sha256").update("legacy-token").digest("hex")}`, user!.id);
+    expect(await sessionUser("legacy-token")).toMatchObject({ username: "ivy" });
+  });
   it("changes passwords and deletes accounts", async () => {
     const { user } = await createUser("gina", "first password!");
     expect(await changePassword(user!.id, "nope", "second password!")).toMatch(/wrong/);
