@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
 
 type Props = {
@@ -8,6 +8,12 @@ type Props = {
 };
 
 export default function ImportDialog({ onImport, onClose }: Props) {
+  // Escape closes the dialog wherever focus is.
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [onClose]);
   const t = useT();
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -25,7 +31,7 @@ export default function ImportDialog({ onImport, onClose }: Props) {
 
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="dialog narrow" role="dialog" aria-modal="true" aria-labelledby="import-title" onKeyDown={(e) => e.key === "Escape" && onClose()}>
+      <div className="dialog narrow" role="dialog" aria-modal="true" aria-labelledby="import-title">
         <div className="dialog-head">
           <h2 id="import-title">{t("Import")}</h2>
           <button type="button" className="close" aria-label={t("Close")} onClick={onClose}>×</button>
@@ -36,7 +42,7 @@ export default function ImportDialog({ onImport, onClose }: Props) {
           </p>
           <label className="field" htmlFor="import-text" style={{ marginTop: 12 }}>
             <span className="sr-only">{t("Text to import")}</span>
-            <textarea id="import-text" value={text} onChange={(e) => setText(e.target.value)} placeholder={"@article{smith2020,\n  title = {...},\n  ...\n}"} />
+            <textarea id="import-text" autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder={"@article{smith2020,\n  title = {...},\n  ...\n}"} />
           </label>
           {msg && <div className="notice error">{msg}</div>}
         </div>

@@ -593,8 +593,12 @@ footer .footer-end { display: inline-flex; align-items: center; gap: 14px; margi
   h1 { font-size: 34px; }
   main { padding-top: 40px; }
   .field-grid { grid-template-columns: 1fr; }
+  /* Role and buttons on the first line, the name fields share the second. */
   .name-row { flex-wrap: wrap; }
-  .name-row select { width: 100%; }
+  .name-row select { order: 0; flex: 1 1 0; width: auto; min-width: 0; }
+  .name-row > button { order: 1; }
+  .name-row > input.grow { order: 2; flex: 1 1 calc(50% - 3px); }
+  .name-row > input.grow:only-of-type { flex-basis: 100%; }
   .intext-row { flex-wrap: wrap; gap: 4px 12px; }
   .intext-row .k { width: auto; }
   .overlay { padding: 0; }

@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Account } from "@/lib/useAccount";
 import { useT } from "@/lib/i18n";
 
@@ -18,6 +18,12 @@ function withName(sentence: string, name: string | null) {
 type Props = { account: Account; onClose: () => void; onClearLocal: () => void; onDone: (msg: string) => void };
 
 export default function AccountDialog({ account, onClose, onClearLocal, onDone }: Props) {
+  // Escape closes the dialog wherever focus is.
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [onClose]);
   const t = useT();
   const signedIn = !!account.username;
   const [mode, setMode] = useState<"signin" | "signup" | "manage" | "password" | "delete">(signedIn ? "manage" : "signin");
@@ -44,7 +50,7 @@ export default function AccountDialog({ account, onClose, onClearLocal, onDone }
 
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="dialog narrow" role="dialog" aria-modal="true" aria-labelledby="acct-title" onKeyDown={(e) => e.key === "Escape" && onClose()}>
+      <div className="dialog narrow" role="dialog" aria-modal="true" aria-labelledby="acct-title">
         <div className="dialog-head">
           <h2 id="acct-title">{title}</h2>
           <button type="button" className="close" aria-label={t("Close")} onClick={onClose}>×</button>
@@ -78,7 +84,7 @@ export default function AccountDialog({ account, onClose, onClearLocal, onDone }
               </p>
               <label className="field" htmlFor="acct-user">
                 <span>{t("Username")}</span>
-                <input id="acct-user" autoComplete="username" autoCapitalize="none" spellCheck={false} value={username} onChange={(e) => setUsername(e.target.value)} required />
+                <input id="acct-user" autoFocus autoComplete="username" autoCapitalize="none" spellCheck={false} value={username} onChange={(e) => setUsername(e.target.value)} required />
               </label>
               <label className="field" htmlFor="acct-pass">
                 <span>{t("Password")}</span>
