@@ -693,25 +693,44 @@ async function doiFromPii(pii: string, timeoutMs: number): Promise<string | unde
  * from the archived copy instead (the citation still uses the original URL).
  */
 async function archivedPage(original: string, timeoutMs: number): Promise<Found | null> {
+  const t = Math.min(timeoutMs, 4000);
+  // Snapshots captured with HTTP 200, newest first (the newest capture is often the site's own block page).
+  let stamps: string[] = [];
   try {
-    const avail = await apiJson<{ archived_snapshots?: { closest?: { available?: boolean; url?: string; timestamp?: string } } }>(
-      `https://archive.org/wayback/available?url=${encodeURIComponent(original)}`,
-      { timeoutMs: Math.min(timeoutMs, 4000) },
+    const cdx = await apiJson<string[][]>(
+      `https://web.archive.org/cdx/search/cdx?url=${encodeURIComponent(original)}&filter=statuscode:200&limit=-3&output=json&fl=timestamp`,
+      { timeoutMs: t },
     );
-    const snap = avail.data?.archived_snapshots?.closest;
-    if (!snap?.available || !snap.timestamp) return null;
-    // "id_" asks for the page exactly as captured, without the archive's toolbar.
-    const res = await safeFetch(`https://web.archive.org/web/${snap.timestamp}id_/${original}`, { timeoutMs: Math.min(timeoutMs, 6000) });
-    if (res.status >= 400) return null;
-    const html = decodeBody(res.body, res.contentType);
-    if (BLOCK_MARKERS.test(html.slice(0, 30000)) && !/<meta[^>]+(citation_title|og:title)/i.test(html)) return null;
-    const ex = extractPage(html, original);
-    if (!ex.rich || !ex.item.title) return null;
-    const item = { ...ex.item, URL: cleanUrl(original), accessed: todayDate() };
-    return { item, provider: "Page metadata (archived copy)", warnings: ["The site blocks automated access, so details were read from the Internet Archive's copy. Check the date if the article was updated."] };
-  } catch {
-    return null;
+    stamps = (cdx.data ?? []).slice(1).map((r) => r[0]).filter((x) => /^\d{14}$/.test(x)).reverse();
+  } catch {}
+  if (!stamps.length) {
+    try {
+      const avail = await apiJson<{ archived_snapshots?: { closest?: { available?: boolean; status?: string; timestamp?: string } } }>(
+        `https://archive.org/wayback/available?url=${encodeURIComponent(original)}`,
+        { timeoutMs: t },
+      );
+      const snap = avail.data?.archived_snapshots?.closest;
+      if (snap?.available && snap.timestamp && (!snap.status || snap.status === "200")) stamps = [snap.timestamp];
+    } catch {}
   }
+  for (const stamp of stamps.slice(0, 2)) {
+    try {
+      // "id_" asks for the page exactly as captured, without the archive's toolbar.
+      const res = await safeFetch(`https://web.archive.org/web/${stamp}id_/${original}`, { timeoutMs: Math.min(timeoutMs, 6000) });
+      if (res.status >= 400) continue;
+      const html = decodeBody(res.body, res.contentType);
+      if (BLOCK_MARKERS.test(html.slice(0, 30000)) && !/<meta[^>]+(citation_title|og:title)/i.test(html)) continue;
+      const ex = extractPage(html, original);
+      if (!ex.rich || !ex.item.title) continue;
+      const item = { ...ex.item, URL: cleanUrl(original), accessed: todayDate() };
+      return {
+        item,
+        provider: "Page metadata (archived copy)",
+        warnings: ["The site blocks automated access, so details were read from the Internet Archive's copy. Check the date if the article was updated."],
+      };
+    } catch {}
+  }
+  return null;
 }
 
 /** For blocked or unreachable pages: the archived copy if there is one, else what the link itself tells us. */
