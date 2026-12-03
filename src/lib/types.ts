@@ -121,6 +121,8 @@ export type Project = {
   sources: Source[];
   createdAt: number;
   updatedAt: number;
+  /** Folder path such as "School/History". Absent when the project isn't in a folder. */
+  folder?: string;
 };
 
 export type IdentifierKind = "doi" | "isbn" | "pmid" | "pmcid" | "arxiv" | "url" | "issn" | "search";

@@ -5,6 +5,7 @@
  * never breaks the page.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
+import { normalizeFolder, renameFolderPath } from "./folders";
 import { mergeLibraries, type Library as SyncLibrary } from "./sync";
 import type { CslItem, Project, Source } from "./types";
 
@@ -149,9 +150,34 @@ export function useLibrary() {
     createProject: (name?: string) =>
       update((s) => {
         const p = newProject(name, project?.styleId);
+        // A new project goes in the same folder as the one you're in.
+        if (project?.folder) p.folder = project.folder;
         return { ...s, projects: [...s.projects, p], currentId: p.id };
       }),
     renameProject: (name: string) => updateProject((p) => ({ ...p, name })),
+    /** Puts the current project in a folder ("" takes it out). */
+    setFolder: (folder: string) =>
+      updateProject((p) => {
+        const f = normalizeFolder(folder);
+        const { folder: _old, ...rest } = p;
+        void _old;
+        return f ? { ...rest, folder: f } : rest;
+      }),
+    /** Renames or moves a whole folder, including folders inside it. */
+    renameFolder: (from: string, to: string) =>
+      update((s) => {
+        const now = Date.now();
+        let changed = false;
+        const projects = s.projects.map((p) => {
+          const next = renameFolderPath(p.folder, from, to);
+          if (next === p.folder) return p;
+          changed = true;
+          const { folder: _old, ...rest } = p;
+          void _old;
+          return next ? { ...rest, folder: next, updatedAt: now } : { ...rest, updatedAt: now };
+        });
+        return changed ? { ...s, projects } : s;
+      }),
     deleteProject: (id: string) =>
       update((s) => {
         const rest = s.projects.filter((p) => p.id !== id);
@@ -178,7 +204,7 @@ export function useLibrary() {
         return { ...s, projects: [...s.projects, p], currentId: p.id };
       }),
     /** Adds whole projects (from a backup file or a transfer link) as new projects. */
-    importProjects: (incoming: Pick<Project, "name" | "styleId" | "locale" | "sources">[]) =>
+    importProjects: (incoming: (Pick<Project, "name" | "styleId" | "locale" | "sources"> & { folder?: string })[]) =>
       update((s) => {
         const now = Date.now();
         const added: Project[] = incoming.map((p) => ({
@@ -186,6 +212,7 @@ export function useLibrary() {
           name: p.name || "Imported bibliography",
           styleId: p.styleId || DEFAULT_STYLE,
           locale: p.locale || "",
+          ...(typeof p.folder === "string" && normalizeFolder(p.folder) ? { folder: normalizeFolder(p.folder) } : {}),
           sources: (p.sources ?? []).map((src) => {
             const id = uid();
             return { ...src, id, csl: { ...src.csl, id } };

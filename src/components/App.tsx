@@ -6,6 +6,7 @@ import CiteTabs, { MODES, type CiteMode } from "./CiteTabs";
 import Editor from "./Editor";
 import Entry from "./Entry";
 import ExportPreview, { DEFAULT_PAPER, withPaper, type PaperSettings } from "./ExportPreview";
+import FolderDialog from "./FolderDialog";
 import ImportDialog from "./ImportDialog";
 import ScanDialog, { canScan } from "./ScanDialog";
 import StylePicker from "./StylePicker";
@@ -17,6 +18,7 @@ import { itemWarnings } from "@/lib/text/clean";
 import { findDuplicate } from "@/lib/text/dedupe";
 import { detectIdentifier } from "@/lib/text/identifiers";
 import { formatName } from "@/lib/text/names";
+import { allFolders, folderTree, type FolderNode } from "@/lib/folders";
 import { backupJson, linkToProject, parseBackup, projectToLink, type Transferred } from "@/lib/transfer";
 import type { CslItem, IdentifierKind, LookupResponse, Source } from "@/lib/types";
 import { useAccount } from "@/lib/useAccount";
@@ -128,6 +130,26 @@ export default function App() {
   const [toast, setToast] = useState<Toast>(null);
   const [incoming, setIncoming] = useState<Transferred | null>(null);
   const [renaming, setRenaming] = useState(false);
+  /** Folder dialog: put the current project in a folder, or rename a folder. */
+  const [folderEdit, setFolderEdit] = useState<{ kind: "project" } | { kind: "folder"; path: string } | null>(null);
+  const [openFolders, setOpenFolders] = useState<Set<string>>(() => new Set());
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("bib:open-folders");
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      if (raw) setOpenFolders(new Set(JSON.parse(raw) as string[]));
+    } catch {}
+  }, []);
+  const toggleFolder = (path: string) =>
+    setOpenFolders((prev) => {
+      const next = new Set(prev);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      try {
+        localStorage.setItem("bib:open-folders", JSON.stringify([...next]));
+      } catch {}
+      return next;
+    });
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
@@ -322,6 +344,52 @@ export default function App() {
     } catch {
       showToast("Couldn't make that citation.");
     }
+  }
+
+  /** One level of the project menu: projects, then folders that open in place. */
+  function renderFolder(node: FolderNode, depth: number): React.ReactNode {
+    const cur = project?.folder ?? "";
+    const pad = { paddingLeft: 10 + depth * 16 };
+    return (
+      <>
+        {node.projects.map((p) => (
+          <button
+            key={p.id}
+            type="button"
+            role="menuitem"
+            className={p.id === project?.id ? "current" : ""}
+            style={pad}
+            onClick={() => {
+              lib.selectProject(p.id);
+              setMenu(null);
+              setResults(null);
+              setIntext(null);
+            }}
+          >
+            {p.name} <span style={{ color: "var(--faint)" }}>· {p.sources.length}</span>
+          </button>
+        ))}
+        {node.folders.map((f) => {
+          // The folder holding the open project is always shown open.
+          const open = openFolders.has(f.path) || cur === f.path || cur.startsWith(f.path + "/");
+          return (
+            <div key={f.path} className="folder-row-wrap">
+              <div className="folder-row">
+                <button type="button" className="folder-toggle" aria-expanded={open} style={pad} onClick={() => toggleFolder(f.path)}>
+                  <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden className={open ? "open" : ""}><path d="m9 6 6 6-6 6" /></svg>
+                  <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>
+                  <span className="fname">{f.name}</span> <span style={{ color: "var(--faint)" }}>· {f.count}</span>
+                </button>
+                <button type="button" className="folder-rename" aria-label={`Rename folder ${f.path}`} title="Rename folder" onClick={() => { setFolderEdit({ kind: "folder", path: f.path }); setMenu(null); }}>
+                  <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden><path d="M4 20h4L19 9l-4-4L4 16z" /></svg>
+                </button>
+              </div>
+              {open && renderFolder(f, depth + 1)}
+            </div>
+          );
+        })}
+      </>
+    );
   }
 
   async function submit(override?: string) {
@@ -594,28 +662,14 @@ export default function App() {
             <span className="caret">▼</span>
           </button>
           {menu === "project" && (
-            <div className="menu" role="menu">
+            <div className="menu projects-menu" role="menu">
               <div className="menu-label">Projects</div>
-              {lib.projects.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  role="menuitem"
-                  className={p.id === project.id ? "current" : ""}
-                  onClick={() => {
-                    lib.selectProject(p.id);
-                    setMenu(null);
-                    setResults(null);
-                    setIntext(null);
-                  }}
-                >
-                  {p.name} <span style={{ color: "var(--faint)" }}>· {p.sources.length}</span>
-                </button>
-              ))}
+              {renderFolder(folderTree(lib.projects), 0)}
               <hr />
               <button type="button" role="menuitem" onClick={() => { lib.createProject(`Bibliography ${lib.projects.length + 1}`); setMenu(null); setResults(null); }}>New project</button>
               <button type="button" role="menuitem" onClick={() => { setRenaming(true); setMenu(null); }}>Rename</button>
               <button type="button" role="menuitem" onClick={() => { lib.duplicateProject(); setMenu(null); }}>Duplicate</button>
+              <button type="button" role="menuitem" onClick={() => { setFolderEdit({ kind: "project" }); setMenu(null); }}>{project.folder ? "Move to another folder" : "Put in a folder"}</button>
               <button
                 type="button"
                 role="menuitem"
@@ -878,7 +932,7 @@ export default function App() {
                     <div className="menu" role="menu">
                       <div className="menu-label">Move {selected.size} to</div>
                       {lib.projects.filter((p) => p.id !== project.id).map((p) => (
-                        <button key={p.id} type="button" role="menuitem" onClick={() => moveSelected(p.id, p.name)}>{p.name} <span style={{ color: "var(--faint)" }}>· {p.sources.length}</span></button>
+                        <button key={p.id} type="button" role="menuitem" onClick={() => moveSelected(p.id, p.name)}>{p.folder && <span style={{ color: "var(--faint)" }}>{p.folder} / </span>}{p.name} <span style={{ color: "var(--faint)" }}>· {p.sources.length}</span></button>
                       ))}
                       <button type="button" role="menuitem" onClick={() => moveSelected(null, `Bibliography ${lib.projects.length + 1}`)}>New project</button>
                     </div>
@@ -1050,6 +1104,26 @@ export default function App() {
           onDone={(msg) => {
             setAccountOpen(false);
             showToast(msg);
+          }}
+        />
+      )}
+
+      {folderEdit && project && (
+        <FolderDialog
+          title={folderEdit.kind === "project" ? `Folder for “${project.name}”` : `Rename folder “${folderEdit.path}”`}
+          initial={folderEdit.kind === "project" ? project.folder ?? "" : folderEdit.path}
+          folders={allFolders(lib.projects)}
+          clearLabel={folderEdit.kind === "project" ? "No folder" : "Remove folder"}
+          onClose={() => setFolderEdit(null)}
+          onSave={(f) => {
+            if (folderEdit.kind === "project") {
+              lib.setFolder(f);
+              showToast(f ? `Moved to ${f}.` : "Taken out of its folder.");
+            } else {
+              lib.renameFolder(folderEdit.path, f);
+              showToast(f ? `Folder renamed to ${f}.` : "Folder removed. Its projects are kept.");
+            }
+            setFolderEdit(null);
           }}
         />
       )}

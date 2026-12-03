@@ -111,6 +111,11 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 
 .top .spacer { flex: 1; }
+/* Long project names shrink with an ellipsis instead of pushing the page sideways. */
+.top > .menu-wrap { min-width: 0; flex: 0 1 auto; }
+.top > button, .top > a { white-space: nowrap; flex-shrink: 0; }
+.top > .menu-wrap > .picker { max-width: min(320px, 100%); }
+.top > .menu-wrap > .picker .value { min-width: 0; }
 
 main { flex: 1; padding: 56px 0 48px; }
 
@@ -833,6 +838,23 @@ a, button, input, textarea, select, .result {
 .history-btns .icon-btn { display: inline-grid; place-items: center; }
 .history-btns svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .history-btns .icon-btn:disabled { opacity: .35; cursor: default; background: none; }
+/* Project folders */
+.projects-menu { max-height: min(70vh, 560px); overflow-y: auto; overscroll-behavior: contain; max-width: min(340px, calc(100vw - 32px)); }
+.projects-menu > button, .projects-menu .folder-row-wrap > button { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-row { display: flex; align-items: center; }
+.menu .folder-row .folder-toggle { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; white-space: nowrap; }
+.folder-toggle .fname { overflow: hidden; text-overflow: ellipsis; }
+.folder-row svg { flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; color: var(--faint); }
+.folder-toggle svg:first-child { transition: transform .15s var(--ease); }
+.folder-toggle svg.open { transform: rotate(90deg); }
+.menu .folder-row .folder-rename { width: 34px; flex: 0 0 34px; padding: 7px 0; display: grid; place-items: center; opacity: 0; }
+.folder-row:hover .folder-rename, .folder-rename:focus-visible { opacity: 1; }
+@media (hover: none) { .menu .folder-row .folder-rename { opacity: 1; } }
+.folder-hint { margin-top: 6px; color: var(--faint); font-size: 14px; }
+.folder-picks { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.folder-picks .chip { padding: 4px 10px; border: 1px solid var(--rule); border-radius: 999px; background: none; color: var(--ink); font-size: 14px; cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-picks .chip:hover { background: var(--hover); }
+.folder-picks .chip.on { border-color: var(--ink); }
 /* Barcode scanner */
 .scan-view { position: relative; overflow: hidden; border-radius: 10px; background: #000; aspect-ratio: 4 / 3; }
 .scan-view video { width: 100%; height: 100%; object-fit: cover; display: block; }
