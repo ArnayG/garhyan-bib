@@ -56,6 +56,13 @@ async function lookupIssn(issn: string): Promise<Found | null> {
 
 const cache = new Map<string, { at: number; ttl: number; resp: LookupResponse }>();
 const CACHE_MAX = 300;
+/** Lookups still running, so identical concurrent queries share one set of upstream requests. */
+const inflight = new Map<string, Promise<LookupResponse>>();
+
+/** Fresh ids for every shared response so clients never see two items with one id. */
+function withFreshIds(resp: LookupResponse): LookupResponse {
+  return { ...resp, items: resp.items.map((it) => ({ ...it, id: newId() })) };
+}
 
 function cacheGet(key: string): LookupResponse | undefined {
   const e = cache.get(key);
@@ -64,8 +71,7 @@ function cacheGet(key: string): LookupResponse | undefined {
     cache.delete(key);
     return undefined;
   }
-  // Fresh ids for every response so clients never see two items with one id.
-  return { ...e.resp, items: e.resp.items.map((it) => ({ ...it, id: newId() })) };
+  return withFreshIds(e.resp);
 }
 
 function cacheSet(key: string, resp: LookupResponse, ttl: number) {
@@ -165,6 +171,18 @@ export async function lookup(q: string, kind?: IdentifierKind | string | null): 
   const key = `${id.kind}:${id.value}`;
   const hit = cacheGet(key);
   if (hit) return hit;
+  const running = inflight.get(key);
+  if (running) return withFreshIds(await running);
+  const p = runLookup(id, key);
+  inflight.set(key, p);
+  try {
+    return await p;
+  } finally {
+    inflight.delete(key);
+  }
+}
+
+async function runLookup(id: { kind: IdentifierKind; value: string }, key: string): Promise<LookupResponse> {
   try {
     const resp = await withTimeout(lookupId(id.kind, id.value), OVERALL_TIMEOUT_MS, {
       kind: id.kind,

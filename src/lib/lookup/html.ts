@@ -51,7 +51,7 @@ export function htmlToText(s: string): string {
 
 const ATTR_RE = /([^\s"'<>\/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>`]+)))?/g;
 
-export function parseAttrs(s: string): Record<string, string> {
+function parseAttrs(s: string): Record<string, string> {
   const out: Record<string, string> = {};
   ATTR_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
@@ -137,9 +137,15 @@ function flattenJsonLd(data: unknown, out: JsonLdNode[], byId: Record<string, Js
 const BYLINE_CLASS = /(?:^|[\s_-])(?:byline|by-line|author|authors|author-?name|authorname|contributor|contributor-?name|writer|article-?author|post-?author|entry-?author)(?:$|[\s_-])/i;
 const BYLINE_EXCLUDE_CLASS = /(?:bio|avatar|image|img|photo|pic|thumb|icon|follow|social|twitter|more|list|section|box|card|wrapper|container|description|about|recirc|related)/i;
 
+const tagScanners = new Map<string, RegExp>();
+
 /** Text content of the element starting at `start` (just after its open tag), with depth counting. */
 function elementText(html: string, start: number, tag: string, limit = 3000): string {
-  const re = new RegExp(`<(/?)${tag}\\b[^>]*>`, "gi");
+  let re = tagScanners.get(tag);
+  if (!re) {
+    re = new RegExp(`<(/?)${tag}\\b[^>]*>`, "gi");
+    if (tagScanners.size < 100) tagScanners.set(tag, re); // pages can invent tag names; keep the cache small
+  }
   re.lastIndex = start;
   let depth = 1;
   let m: RegExpExecArray | null;
@@ -225,7 +231,7 @@ export function parseHtml(rawHtml: string, baseUrl: string): HtmlMeta {
     }
     const isVoid = VOID_TAGS.has(tag) || m[0].endsWith("/>");
     if (a.itemprop) {
-      const val = a.content ?? a.datetime ?? (tag === "a" ? undefined : undefined);
+      const val = a.content ?? a.datetime;
       const prop = a.itemprop.toLowerCase();
       if (val) push(out.itemprops, prop, val.trim());
       else if (!isVoid && /^(name|headline|author|datepublished|uploaddate|publisher|creator)$/.test(prop)) {

@@ -49,7 +49,7 @@ export function splitAuthorString(raw: string): string[] {
   if (commaParts.length === 2 && !/\s/.test(commaParts[0]) && commaParts[1].split(/\s+/).length <= 3 && !/\band\b|&/.test(s)) parts = [s];
   else parts = s.split(/\s*(?:,|;|&|\band\b|\bund\b|\bet\b|\by\b|\s\+\s)\s*/i);
   return parts
-    .map((p) => p.replace(/^(?:and|by)\s+/i, "").replace(/\s*\b(?:Jr|Sr)\.?$/, (m) => m).trim())
+    .map((p) => p.replace(/^(?:and|by)\s+/i, "").trim())
     .filter((p) => p && p.length <= 80 && !JUNK_AUTHOR.test(p) && !/^\d/.test(p) && !looksLikeUrl(p));
 }
 
@@ -179,13 +179,7 @@ const CONTENT_RANK = (types: string[]): number => {
 function mainLdNode(h: HtmlMeta, pageUrl: string): JsonLdNode | undefined {
   let best: JsonLdNode | undefined;
   let bestScore = -1;
-  const path = (() => {
-    try {
-      return new URL(pageUrl).pathname;
-    } catch {
-      return "";
-    }
-  })();
+  const path = pathOf(pageUrl);
   h.jsonld.forEach((n, i) => {
     const types = jsonLdTypes(n);
     const r = CONTENT_RANK(types);
@@ -221,15 +215,23 @@ export type PageExtraction = {
   rich: boolean;
 };
 
+/** "dc.title" → its spellings in the wild: dc.title, dc:title, dcterms.title, dcterms:title. */
+function dcKeys(names: string[]): string[] {
+  return names.flatMap((n) => [n, n.replace(/\./g, ":"), n.replace(/^dc\./, "dcterms."), n.replace(/^dc\./, "dcterms:")]);
+}
 function dcMeta(h: HtmlMeta, ...names: string[]): string | undefined {
-  const keys: string[] = [];
-  for (const n of names) keys.push(n, n.replace(/\./g, ":"), n.replace(/^dc\./, "dcterms."), n.replace(/^dc\./, "dcterms:"));
-  return metaFirst(h, ...keys);
+  return metaFirst(h, ...dcKeys(names));
 }
 function dcMetaAll(h: HtmlMeta, ...names: string[]): string[] {
-  const keys: string[] = [];
-  for (const n of names) keys.push(n, n.replace(/\./g, ":"), n.replace(/^dc\./, "dcterms."), n.replace(/^dc\./, "dcterms:"));
-  return metaAll(h, ...keys);
+  return metaAll(h, ...dcKeys(names));
+}
+
+function pathOf(url: string): string {
+  try {
+    return new URL(url).pathname;
+  } catch {
+    return "";
+  }
 }
 
 function firstOf<T>(...vals: (T | undefined | null | false | "")[]): T | undefined {
@@ -304,13 +306,7 @@ const WEB_TYPES = new Set<CslType>(["webpage", "post-weblog", "article-newspaper
 export function extractPage(html: string, finalUrl: string): PageExtraction {
   const h = parseHtml(html, finalUrl);
   const host = hostOf(finalUrl);
-  const path = (() => {
-    try {
-      return new URL(finalUrl).pathname;
-    } catch {
-      return "";
-    }
-  })();
+  const path = pathOf(finalUrl);
   const ld = mainLdNode(h, finalUrl);
   const ldTypes = ld ? jsonLdTypes(ld) : [];
   const ldWebsite = h.jsonld.find((n) => jsonLdTypes(n).includes("WebSite"));
@@ -442,7 +438,7 @@ export function extractPage(html: string, finalUrl: string): PageExtraction {
   if (/(^|\.)goodreads\.com$|(^|\.)amazon\./.test(host) && isbn) add("book", 9);
   if (ENCYCLOPEDIAS[host] && path.length > 1) add("entry-encyclopedia", 12);
   if (domainType === "post-weblog" && (scores.post ?? 0) > 0) add("post-weblog", (scores.post ?? 0) + 1);
-  let type = Object.entries(scores).sort((a, b) => b[1] - a[1])[0][0] as CslType;
+  const type = Object.entries(scores).sort((a, b) => b[1] - a[1])[0][0] as CslType;
   const hasHighwire = !!(hwTitle && (hwJournal || hwConference || hwBook || hwDiss || hwReport));
 
   /* ---- title ---- */
@@ -469,7 +465,7 @@ export function extractPage(html: string, finalUrl: string): PageExtraction {
   const hwList = hwAuthors.length ? hwAuthors.flatMap((a) => (/;/.test(a) ? a.split(";") : [a])) : hwAuthorsSemicolon ? hwAuthorsSemicolon.split(";") : [];
   const hwNames = hwList.length ? structuredNames(hwList, siteNames) : undefined;
   const author = firstNames(
-    hwNames?.map((n) => n),
+    hwNames,
     ldAuthors,
     dcCreators.length ? toNames(dcCreators, siteNames) : undefined,
     ogAuthors.length ? toNames(ogAuthors, siteNames) : undefined,
@@ -532,12 +528,8 @@ export function extractPage(html: string, finalUrl: string): PageExtraction {
   item.URL = pickCanonical(h, finalUrl);
   if (WEB_TYPES.has(type) || type === "article" || type === "software" || type === "dataset" || type === "document") item.accessed = todayDate();
 
-  // A page whose title is just the site name is a homepage.
-  if (!item.title || item.title.toLowerCase() === siteName.toLowerCase()) {
-    if (!item.title) item.title = titleFromUrl(finalUrl) ?? siteName;
-  }
+  if (!item.title) item.title = titleFromUrl(finalUrl) ?? siteName;
   const rich = !!(hwTitle || ld || ogTitle || dcTitle || author);
-  if (!rich && type === "webpage") type = "webpage";
   return { item, siteName, metaDoi, bodyDoi, isbn, typeScores: scores, rich };
 }
 
@@ -625,12 +617,7 @@ const BLOCK_MARKERS = /cf-browser-verification|challenge-platform|cf_chl_|Just a
 
 export function urlOnlyItem(url: string, warnings: string[]): Found {
   const host = hostOf(url);
-  let path = "";
-  try {
-    path = new URL(url).pathname;
-  } catch {
-    /* ignore */
-  }
+  const path = pathOf(url);
   const siteName = knownSiteName(host, path) ?? prettifyDomain(host);
   const type: CslType = (path.length > 1 && domainArticleType(host, path)) || "webpage";
   return {
@@ -656,19 +643,10 @@ function normalizeInputUrl(raw: string): string {
 
 function titlesAgree(a?: string, b?: string): boolean {
   if (!a || !b) return false;
-  const s = Math.max(tokenSimilarity(a, b), safeSim(a, b));
-  if (s >= 0.6) return true;
+  if (Math.max(tokenSimilarity(a, b), titleSimilarity(a, b)) >= 0.6) return true;
   const la = a.toLowerCase();
   const lb = b.toLowerCase();
   return la.includes(lb) || lb.includes(la);
-}
-
-function safeSim(a: string, b: string) {
-  try {
-    return titleSimilarity(a, b);
-  } catch {
-    return 0;
-  }
 }
 
 /** DOI record wins for scholarly fields; the page supplies URL and anything missing. */
@@ -695,23 +673,18 @@ async function doiFromPii(pii: string, timeoutMs: number): Promise<string | unde
 async function archivedPage(original: string, timeoutMs: number): Promise<Found | null> {
   const t = Math.min(timeoutMs, 4000);
   // Snapshots captured with HTTP 200, newest first (the newest capture is often the site's own block page).
-  let stamps: string[] = [];
-  try {
-    const cdx = await apiJson<string[][]>(
-      `https://web.archive.org/cdx/search/cdx?url=${encodeURIComponent(original)}&filter=statuscode:200&limit=-3&output=json&fl=timestamp`,
+  const cdx = await apiJson<string[][]>(
+    `https://web.archive.org/cdx/search/cdx?url=${encodeURIComponent(original)}&filter=statuscode:200&limit=-3&output=json&fl=timestamp`,
+    { timeoutMs: t },
+  );
+  let stamps = (Array.isArray(cdx.data) ? cdx.data : []).slice(1).map((r) => r?.[0]).filter((x): x is string => typeof x === "string" && /^\d{14}$/.test(x)).reverse();
+  if (!stamps.length) {
+    const avail = await apiJson<{ archived_snapshots?: { closest?: { available?: boolean; status?: string; timestamp?: string } } }>(
+      `https://archive.org/wayback/available?url=${encodeURIComponent(original)}`,
       { timeoutMs: t },
     );
-    stamps = (cdx.data ?? []).slice(1).map((r) => r[0]).filter((x) => /^\d{14}$/.test(x)).reverse();
-  } catch {}
-  if (!stamps.length) {
-    try {
-      const avail = await apiJson<{ archived_snapshots?: { closest?: { available?: boolean; status?: string; timestamp?: string } } }>(
-        `https://archive.org/wayback/available?url=${encodeURIComponent(original)}`,
-        { timeoutMs: t },
-      );
-      const snap = avail.data?.archived_snapshots?.closest;
-      if (snap?.available && snap.timestamp && (!snap.status || snap.status === "200")) stamps = [snap.timestamp];
-    } catch {}
+    const snap = avail.data?.archived_snapshots?.closest;
+    if (snap?.available && snap.timestamp && (!snap.status || snap.status === "200")) stamps = [snap.timestamp];
   }
   for (const stamp of stamps.slice(0, 2)) {
     try {

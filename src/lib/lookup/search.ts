@@ -182,7 +182,7 @@ function completeness(it: Partial<CslItem>): number {
 
 const BAD_TYPES = /^(document|periodical|review)$/;
 
-export function scoreCandidate(q: string, c: Candidate, opts: { citationLike: boolean; bookQuery: boolean }): number {
+function scoreCandidate(q: string, c: Candidate, opts: { citationLike: boolean; bookQuery: boolean }): number {
   const it = c.item;
   const title = it.title ?? "";
   if (!title) return -1;
@@ -192,16 +192,15 @@ export function scoreCandidate(q: string, c: Candidate, opts: { citationLike: bo
   const year = dateYear(it.issued);
   const families = (it.author ?? []).map((a) => (a.family ?? a.literal ?? "").toLowerCase()).filter(Boolean);
   const familyTokens = new Set(families.flatMap((f) => tokens(f)));
+  // Query words the record accounts for: in its title, authors, year, container or publisher.
+  const known = new Set([...tTokens, ...familyTokens, ...tokens(String(it["container-title"] ?? "")), ...tokens(String(it.publisher ?? ""))]);
+  if (year) known.add(String(year));
 
   const titleCoverage = tTokens.length ? tTokens.filter((t) => qTokens.has(t)).length / tTokens.length : 0;
-  const explained = [...qTokens].filter((t) => tTokens.includes(t) || familyTokens.has(t) || (year && String(year) === t) || tokens(String(it["container-title"] ?? "")).includes(t) || tokens(String(it.publisher ?? "")).includes(t));
-  const queryCoverage = qTokens.size ? explained.length / qTokens.size : 0;
-  let sim = tokenSimilarity(q, title);
-  try {
-    sim = Math.max(sim, titleSimilarity(q, title));
-  } catch {
-    /* stub */
-  }
+  let explained = 0;
+  for (const t of qTokens) if (known.has(t)) explained++;
+  const queryCoverage = qTokens.size ? explained / qTokens.size : 0;
+  const sim = Math.max(tokenSimilarity(q, title), titleSimilarity(q, title));
   let s = 0.4 * titleCoverage + 0.35 * queryCoverage + 0.15 * sim;
 
   const nq = tokens(q, true).join(" ");
@@ -210,7 +209,7 @@ export function scoreCandidate(q: string, c: Candidate, opts: { citationLike: bo
   else if (nt && (nq.startsWith(nt) || nq.endsWith(nt) || nq.includes(` ${nt} `))) s += 0.15;
   else if (nt.startsWith(nq) && nq.length > 8) s += 0.1; // query is the main title, record adds a subtitle
 
-  if (families.some((f) => f && tokens(f).some((ft) => qTokens.has(ft)))) s += 0.12;
+  if ([...familyTokens].some((ft) => qTokens.has(ft))) s += 0.12;
   if (qYears.length && year) {
     const off = Math.min(...qYears.map((y) => Math.abs(y - year)));
     // A pasted reference names its year; reposts and later editions with other years are rarely what was meant.
@@ -233,25 +232,23 @@ function dupKey(it: Partial<CslItem>): string {
   return `${t}|${tokens(fam).join(" ")}`;
 }
 
-function isBookish(t: unknown) {
-  return t === "book";
-}
-
-function sameWork(a: Partial<CslItem>, b: Partial<CslItem>): boolean {
+/** Same work, given each record's dupKey. */
+function sameWork(a: Partial<CslItem>, b: Partial<CslItem>, keyA: string, keyB: string): boolean {
   if (a.DOI && b.DOI) return a.DOI.toLowerCase() === b.DOI.toLowerCase();
   if (a.ISBN && b.ISBN && a.ISBN === b.ISBN) return true;
-  if (isBookish(a.type) !== isBookish(b.type)) return false;
+  const bookA = a.type === "book";
+  if (bookA !== (b.type === "book")) return false;
   const ta = a.title ?? "";
   const tb = b.title ?? "";
   if (!ta || !tb) return false;
-  const titleClose = dupKey(a) === dupKey(b) || tokenSimilarity(ta, tb) >= 0.9;
+  const titleClose = keyA === keyB || tokenSimilarity(ta, tb) >= 0.9;
   if (!titleClose) return false;
   const fa = (a.author?.[0]?.family ?? a.author?.[0]?.literal ?? "").toLowerCase();
   const fb = (b.author?.[0]?.family ?? b.author?.[0]?.literal ?? "").toLowerCase();
   if (fa && fb && !(fa.includes(fb) || fb.includes(fa))) return false;
   const ya = dateYear(a.issued);
   const yb = dateYear(b.issued);
-  if (!isBookish(a.type) && ya && yb && Math.abs(ya - yb) > 1) return false;
+  if (!bookA && ya && yb && Math.abs(ya - yb) > 1) return false;
   return true;
 }
 
@@ -269,19 +266,20 @@ export function rankCandidates(q: string, cands: Candidate[], limit = 8): Candid
     .filter((c) => c.item.title)
     .map((c) => ({ c, s: scoreCandidate(q, c, { citationLike, bookQuery }) }))
     .sort((a, b) => b.s - a.s);
-  const out: { c: Candidate; s: number; providers: Set<string> }[] = [];
+  const out: { c: Candidate; key: string; s: number; providers: Set<string> }[] = [];
   for (const x of scored) {
-    const dup = out.find((o) => sameWork(o.c.item, x.c.item));
+    const key = dupKey(x.c.item);
+    const dup = out.find((o) => sameWork(o.c.item, x.c.item, o.key, key));
     if (dup) {
+      // Keep the more canonical record's identity and fill its gaps from the other.
       const [keep, other] = preferForMerge(dup.c, x.c);
-      const merged: Candidate = { item: fillMissing({ ...keep.item }, other.item as Record<string, unknown>), provider: keep.provider, cites: Math.max(keep.cites ?? 0, other.cites ?? 0), raw: Math.min(keep.raw ?? 0, other.raw ?? 0) };
-      // OpenAlex has better coverage of conference metadata (e.g. NeurIPS), keep the DOI-bearing record's identity though.
-      dup.c = merged;
+      dup.c = { item: fillMissing({ ...keep.item }, other.item as Record<string, unknown>), provider: keep.provider, cites: Math.max(keep.cites ?? 0, other.cites ?? 0), raw: Math.min(keep.raw ?? 0, other.raw ?? 0) };
+      dup.key = dupKey(dup.c.item);
       dup.providers.add(x.c.provider);
       dup.s = Math.max(dup.s, x.s) + 0.02;
       continue;
     }
-    out.push({ c: x.c, s: x.s, providers: new Set([x.c.provider]) });
+    out.push({ c: x.c, key, s: x.s, providers: new Set([x.c.provider]) });
   }
   out.sort((a, b) => b.s - a.s);
   return out.slice(0, limit).map((o) => ({ ...o.c, provider: [...o.providers].join(" + ") }));

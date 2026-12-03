@@ -9,6 +9,7 @@ import { toTitleCase } from "../text/casing";
 import { apiJson, safeFetch, decodeBody } from "./fetch";
 import type { Found } from "./doi";
 import { decodeEntities, htmlToText } from "./html";
+import { validIsbnChecksum } from "./isbn";
 import { isoDate, todayDate } from "./util";
 
 /* ------------------------------------------------------------------ */
@@ -34,14 +35,26 @@ export function hostOf(url: string): string {
   }
 }
 
-/** True if host equals or is a subdomain of any domain in the list. */
-export function hostIn(host: string, list: ReadonlySet<string> | string[]): boolean {
-  const h = host.toLowerCase().replace(/^www\d?\./, "");
-  const arr = Array.isArray(list) ? list : [...list];
-  return arr.some((d) => h === d || h.endsWith("." + d));
+/** True if host equals or is a subdomain of any domain in the set. */
+function hostIn(host: string, domains: ReadonlySet<string>): boolean {
+  let h = host.toLowerCase().replace(/^www\d?\./, "");
+  for (;;) {
+    if (domains.has(h)) return true;
+    const dot = h.indexOf(".");
+    if (dot < 0) return false;
+    h = h.slice(dot + 1);
+  }
 }
 
-export const NEWS_DOMAINS = new Set([
+function safeDecode(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+}
+
+const NEWS_DOMAINS = new Set([
   "nytimes.com", "washingtonpost.com", "theguardian.com", "guardian.co.uk", "bbc.com", "bbc.co.uk", "cnn.com", "reuters.com",
   "apnews.com", "wsj.com", "usatoday.com", "latimes.com", "chicagotribune.com", "bostonglobe.com", "nypost.com", "nbcnews.com",
   "cbsnews.com", "abcnews.go.com", "abcnews.com", "foxnews.com", "npr.org", "politico.com", "politico.eu", "axios.com", "bloomberg.com", "ft.com",
@@ -58,7 +71,7 @@ export const NEWS_DOMAINS = new Set([
   "theconversation.com", "vice.com", "newsweek.com", "semafor.com", "theinformation.com", "propublica.org", "the-independent.com",
 ]);
 
-export const MAGAZINE_DOMAINS = new Set([
+const MAGAZINE_DOMAINS = new Set([
   "theatlantic.com", "newyorker.com", "wired.com", "time.com", "economist.com", "nationalgeographic.com", "scientificamerican.com",
   "smithsonianmag.com", "vanityfair.com", "vogue.com", "rollingstone.com", "forbes.com", "fortune.com", "harpers.org",
   "newrepublic.com", "thenation.com", "motherjones.com", "slate.com", "salon.com", "vox.com", "theverge.com", "arstechnica.com",
@@ -73,14 +86,14 @@ export const MAGAZINE_DOMAINS = new Set([
   "techcrunch.com", "zdnet.com", "cnet.com", "gizmodo.com", "mashable.com", "thedailybeast.com", "jacobin.com", "commonwealmagazine.org",
 ]);
 
-export const BLOG_DOMAINS = new Set([
+const BLOG_DOMAINS = new Set([
   "medium.com", "substack.com", "wordpress.com", "blogspot.com", "blogger.com", "tumblr.com", "ghost.io", "hashnode.dev",
   "dev.to", "svbtle.com", "typepad.com", "livejournal.com", "wixsite.com", "weebly.com", "beehiiv.com", "mataroa.blog", "bearblog.dev",
   "write.as", "posthaven.com", "blog.google", "hubspot.com/blog",
 ]);
 
 /** Canonical names for sites whose og:site_name is missing or unhelpful. */
-export const SITE_NAMES: Record<string, string> = {
+const SITE_NAMES: Record<string, string> = {
   "nytimes.com": "The New York Times", "washingtonpost.com": "The Washington Post", "theguardian.com": "The Guardian",
   "bbc.com": "BBC News", "bbc.co.uk": "BBC News", "cnn.com": "CNN", "reuters.com": "Reuters", "apnews.com": "AP News",
   "wsj.com": "The Wall Street Journal", "usatoday.com": "USA Today", "latimes.com": "Los Angeles Times",
@@ -151,6 +164,8 @@ export function cleanUrl(raw: string): string {
   }
 }
 
+const URL_MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
 /** "/2024/03/05/some-story" → 2024-03-05. */
 export function dateFromUrl(url: string): CslItem["issued"] | undefined {
   let path = "";
@@ -162,9 +177,8 @@ export function dateFromUrl(url: string): CslItem["issued"] | undefined {
   const now = new Date().getUTCFullYear();
   const m = path.match(/\/((?:19|20)\d{2})[\/-](0?[1-9]|1[0-2])(?:[\/-](0?[1-9]|[12]\d|3[01]))?(?:\/|-|$)/);
   if (m && Number(m[1]) <= now) return { "date-parts": [[Number(m[1]), Number(m[2]), ...(m[3] ? [Number(m[3])] : [])]] };
-  const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
   const n = path.match(/\/((?:19|20)\d{2})\/(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\/(0?[1-9]|[12]\d|3[01])(?:\/|$)/i);
-  if (n && Number(n[1]) <= now) return { "date-parts": [[Number(n[1]), MONTHS.indexOf(n[2].toLowerCase()) + 1, Number(n[3])]] };
+  if (n && Number(n[1]) <= now) return { "date-parts": [[Number(n[1]), URL_MONTHS.indexOf(n[2].toLowerCase()) + 1, Number(n[3])]] };
   const c = path.match(/[\/-]((?:19|20)\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])[\/-]/);
   if (c && Number(c[1]) <= now) return { "date-parts": [[Number(c[1]), Number(c[2]), Number(c[3])]] };
   return undefined;
@@ -178,13 +192,7 @@ export function titleFromUrl(url: string): string | undefined {
   } catch {
     return undefined;
   }
-  const segs = u.pathname.split("/").filter(Boolean).map((s) => {
-    try {
-      return decodeURIComponent(s);
-    } catch {
-      return s;
-    }
-  });
+  const segs = u.pathname.split("/").filter(Boolean).map(safeDecode);
   for (let i = segs.length - 1; i >= 0; i--) {
     let s = segs[i].replace(/\.(html?|php|aspx?|jsp|cfm|shtml|pdf)$/i, "");
     if (/^(index|default|amp|story|article|articles|news|p|post|posts|dp|gp|product|wiki|watch|en|en-us|en-gb|science|pii|abs|abstract|full|fulltext|content|doi|pdf|html|view|item|show|detail|details|page|pages|home)$/i.test(s)) continue;
@@ -241,7 +249,7 @@ export function domainArticleType(host: string, path = ""): CslType | undefined 
 /* Special handlers                                                    */
 /* ------------------------------------------------------------------ */
 
-export type SiteContext = { url: URL; timeoutMs: number };
+type SiteContext = { url: URL; timeoutMs: number };
 
 export function youtubeId(u: URL): string | undefined {
   const h = u.hostname.replace(/^(www|m|music)\./, "");
@@ -322,11 +330,7 @@ async function wikipedia(ctx: SiteContext): Promise<Found | null> {
   if (p) title = p[1];
   else if (ctx.url.searchParams.get("title")) title = ctx.url.searchParams.get("title")!;
   if (!title) return null;
-  try {
-    title = decodeURIComponent(title);
-  } catch {
-    /* keep */
-  }
+  title = safeDecode(title);
   if (/^(Special|Talk|User|File|Category|Help|Portal|Wikipedia|Template):/i.test(title)) return null;
   const r = await apiJson<{ title?: string; displaytitle?: string; timestamp?: string; lang?: string; type?: string; content_urls?: { desktop?: { page?: string } } }>(
     `https://${lang}.${project}.org/api/rest_v1/page/summary/${encodeURIComponent(title.replace(/ /g, "_"))}?redirect=true`,
@@ -436,13 +440,7 @@ export type RoutedId = { kind: "doi" | "arxiv" | "pmid" | "pmcid" | "isbn"; valu
 /** URLs that are really identifiers (doi.org, arXiv, PubMed, PMC, Amazon books, bioRxiv). */
 export function identifierFromUrl(url: URL): RoutedId | undefined {
   const h = url.hostname.toLowerCase().replace(/^www\./, "");
-  const path = (() => {
-    try {
-      return decodeURIComponent(url.pathname);
-    } catch {
-      return url.pathname;
-    }
-  })();
+  const path = safeDecode(url.pathname);
   if (h === "doi.org" || h === "dx.doi.org") {
     const d = path.replace(/^\//, "");
     if (/^10\.\d{4,9}\//.test(d)) return { kind: "doi", value: d };
@@ -467,7 +465,7 @@ export function identifierFromUrl(url: URL): RoutedId | undefined {
   }
   if (/(^|\.)amazon\.[a-z.]+$/.test(h)) {
     const m = path.match(/\/(?:dp|gp\/product|exec\/obidos\/ASIN|o\/ASIN)\/([0-9X]{10})(?:[/?]|$)/i);
-    if (m && isbn10Valid(m[1])) return { kind: "isbn", value: m[1].toUpperCase() };
+    if (m && validIsbnChecksum(m[1])) return { kind: "isbn", value: m[1].toUpperCase() };
   }
   if (h === "openlibrary.org") {
     const m = path.match(/^\/isbn\/([\dX-]{10,17})/i);
@@ -476,23 +474,9 @@ export function identifierFromUrl(url: URL): RoutedId | undefined {
   return undefined;
 }
 
-function isbn10Valid(s: string): boolean {
-  if (!/^\d{9}[\dX]$/i.test(s)) return false;
-  let sum = 0;
-  for (let i = 0; i < 10; i++) sum += (s[i].toUpperCase() === "X" ? 10 : Number(s[i])) * (10 - i);
-  return sum % 11 === 0;
-}
-
 /** A DOI embedded in a publisher URL (/doi/abs/10.1002/x, ?id=10.1371/...). */
 export function doiFromUrl(url: URL): string | undefined {
-  const dec = (s: string) => {
-    try {
-      return decodeURIComponent(s);
-    } catch {
-      return s;
-    }
-  };
-  const path = dec(url.pathname);
+  const path = safeDecode(url.pathname);
   const m = path.match(/(10\.\d{4,9}\/[^\s?#]+)/);
   if (m) {
     let d = m[1]
@@ -504,7 +488,7 @@ export function doiFromUrl(url: URL): string | undefined {
     return d.toLowerCase();
   }
   for (const [, v] of url.searchParams) {
-    const dv = dec(v);
+    const dv = safeDecode(v);
     const q = dv.match(/^(?:doi:|https?:\/\/(?:dx\.)?doi\.org\/)?(10\.\d{4,9}\/\S+)$/i);
     if (q) return q[1].toLowerCase();
   }
