@@ -123,6 +123,8 @@ export type Project = {
   updatedAt: number;
   /** Folder path such as "School/History". Absent when the project isn't in a folder. */
   folder?: string;
+  /** Optional emoji shown before the project's name. */
+  emoji?: string;
 };
 
 export type IdentifierKind = "doi" | "isbn" | "pmid" | "pmcid" | "arxiv" | "url" | "issn" | "search";

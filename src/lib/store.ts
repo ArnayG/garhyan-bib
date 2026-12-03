@@ -155,6 +155,12 @@ export function useLibrary() {
         return { ...s, projects: [...s.projects, p], currentId: p.id };
       }),
     renameProject: (name: string) => updateProject((p) => ({ ...p, name })),
+    setEmoji: (emoji: string) =>
+      updateProject((p) => {
+        const { emoji: _old, ...rest } = p;
+        void _old;
+        return emoji ? { ...rest, emoji: emoji.slice(0, 16) } : rest;
+      }),
     /** Puts the current project in a folder ("" takes it out). */
     setFolder: (folder: string) =>
       updateProject((p) => {
@@ -204,7 +210,7 @@ export function useLibrary() {
         return { ...s, projects: [...s.projects, p], currentId: p.id };
       }),
     /** Adds whole projects (from a backup file or a transfer link) as new projects. */
-    importProjects: (incoming: (Pick<Project, "name" | "styleId" | "locale" | "sources"> & { folder?: string })[]) =>
+    importProjects: (incoming: (Pick<Project, "name" | "styleId" | "locale" | "sources"> & { folder?: string; emoji?: string })[]) =>
       update((s) => {
         const now = Date.now();
         const added: Project[] = incoming.map((p) => ({
@@ -213,6 +219,7 @@ export function useLibrary() {
           styleId: p.styleId || DEFAULT_STYLE,
           locale: p.locale || "",
           ...(typeof p.folder === "string" && normalizeFolder(p.folder) ? { folder: normalizeFolder(p.folder) } : {}),
+          ...(typeof p.emoji === "string" && p.emoji ? { emoji: p.emoji.slice(0, 16) } : {}),
           sources: (p.sources ?? []).map((src) => {
             const id = uid();
             return { ...src, id, csl: { ...src.csl, id } };

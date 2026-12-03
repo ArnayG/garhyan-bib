@@ -6,6 +6,7 @@ import CiteTabs, { MODES, type CiteMode } from "./CiteTabs";
 import Editor from "./Editor";
 import Entry from "./Entry";
 import ExportPreview, { DEFAULT_PAPER, withPaper, type PaperSettings } from "./ExportPreview";
+import EmojiDialog from "./EmojiDialog";
 import FolderDialog from "./FolderDialog";
 import ImportDialog from "./ImportDialog";
 import ScanDialog, { canScan } from "./ScanDialog";
@@ -130,6 +131,7 @@ export default function App() {
   const [toast, setToast] = useState<Toast>(null);
   const [incoming, setIncoming] = useState<Transferred | null>(null);
   const [renaming, setRenaming] = useState(false);
+  const [emojiOpen, setEmojiOpen] = useState(false);
   /** Folder dialog: put the current project in a folder, or rename a folder. */
   const [folderEdit, setFolderEdit] = useState<{ kind: "project" } | { kind: "folder"; path: string } | null>(null);
   const [openFolders, setOpenFolders] = useState<Set<string>>(() => new Set());
@@ -366,7 +368,7 @@ export default function App() {
               setIntext(null);
             }}
           >
-            {p.name} <span style={{ color: "var(--faint)" }}>· {p.sources.length}</span>
+            {p.emoji && <span className="p-emoji" aria-hidden>{p.emoji}</span>}{p.name} <span style={{ color: "var(--faint)" }}>· {p.sources.length}</span>
           </button>
         ))}
         {node.folders.map((f) => {
@@ -658,7 +660,7 @@ export default function App() {
         )}
         <div className="menu-wrap">
           <button type="button" className="picker" aria-haspopup="menu" aria-expanded={menu === "project"} onClick={() => setMenu(menu === "project" ? null : "project")}>
-            <span className="value">{project.name}</span>
+            <span className="value">{project.emoji && <span className="p-emoji" aria-hidden>{project.emoji}</span>}{project.name}</span>
             <span className="caret">▼</span>
           </button>
           {menu === "project" && (
@@ -669,6 +671,7 @@ export default function App() {
               <button type="button" role="menuitem" onClick={() => { lib.createProject(`Bibliography ${lib.projects.length + 1}`); setMenu(null); setResults(null); }}>New project</button>
               <button type="button" role="menuitem" onClick={() => { setRenaming(true); setMenu(null); }}>Rename</button>
               <button type="button" role="menuitem" onClick={() => { lib.duplicateProject(); setMenu(null); }}>Duplicate</button>
+              <button type="button" role="menuitem" onClick={() => { setEmojiOpen(true); setMenu(null); }}>{project.emoji ? "Change emoji" : "Add an emoji"}</button>
               <button type="button" role="menuitem" onClick={() => { setFolderEdit({ kind: "project" }); setMenu(null); }}>{project.folder ? "Move to another folder" : "Put in a folder"}</button>
               <button
                 type="button"
@@ -729,7 +732,12 @@ export default function App() {
           </form>
         ) : (
           <div className="title-row">
-            <h1 onDoubleClick={() => setRenaming(true)} title="Double-click to rename">{project.name}</h1>
+            <h1 onDoubleClick={() => setRenaming(true)} title="Double-click to rename">
+              {project.emoji && (
+                <button type="button" className="title-emoji" aria-label="Change emoji" title="Change emoji" onClick={() => setEmojiOpen(true)}>{project.emoji}</button>
+              )}
+              {project.name}
+            </h1>
             <button type="button" className="rename-hint" onClick={() => setRenaming(true)}>
               <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4" /></svg>
               <span className="hint-mouse">double-click to rename</span>
@@ -1092,7 +1100,7 @@ export default function App() {
           bib={exportBib!}
           paper={paper}
           onPaper={setPaper}
-          scope={selected.size ? `${selected.size} selected source${selected.size === 1 ? "" : "s"}` : undefined}
+          scope={selected.size ? `${selected.size} selected` : undefined}
           onCopy={copyAll} onExport={exportAs} onClose={() => setPreview(false)} />
       )}
 
@@ -1104,6 +1112,18 @@ export default function App() {
           onDone={(msg) => {
             setAccountOpen(false);
             showToast(msg);
+          }}
+        />
+      )}
+
+      {emojiOpen && project && (
+        <EmojiDialog
+          name={project.name}
+          current={project.emoji ?? ""}
+          onClose={() => setEmojiOpen(false)}
+          onSave={(e) => {
+            lib.setEmoji(e);
+            setEmojiOpen(false);
           }}
         />
       )}

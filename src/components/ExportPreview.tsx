@@ -43,6 +43,12 @@ const DATA: [string, string][] = [
   ["csl", "CSL-JSON"],
 ];
 
+/** Words as a word processor counts them: runs of non-space characters. */
+export function countWords(text: string): number {
+  const t = text.replace(/&nbsp;|&#160;/g, " ").replace(/&amp;/g, "&").replace(/&[a-z#0-9]+;/gi, "x").trim();
+  return t ? t.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length : 0;
+}
+
 /** The bibliography as it will look in a paper, with copy and download in one place. */
 export default function ExportPreview({ bib, paper, onPaper, scope, onCopy, onExport, onClose }: Props) {
   const [copied, setCopied] = useState<"idle" | "done" | "fail">("idle");
@@ -55,6 +61,8 @@ export default function ExportPreview({ bib, paper, onPaper, scope, onCopy, onEx
   const ls = bib.format.lineSpacing || 1;
   const lh = ls >= 2 ? 2 : ls >= 1.5 ? 1.6 : 1.25;
   const sans = /arial|calibri|helvetica/i.test(paper.font);
+  const words = countWords([bib.title, ...bib.entries.map((e) => e.text ?? e.html.replace(/<[^>]+>/g, " "))].join(" "));
+  const n = bib.entries.length;
 
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -81,7 +89,9 @@ export default function ExportPreview({ bib, paper, onPaper, scope, onCopy, onEx
         </div>
 
         <div className="paper-bar">
-          {scope && <span className="scope">{scope}</span>}
+          <span className="scope" title="Words in the reference list, including its heading">
+            {scope ? `${scope} · ` : ""}{n} source{n === 1 ? "" : "s"} · {words.toLocaleString()} word{words === 1 ? "" : "s"}
+          </span>
           <label>
             <span>Font</span>
             <select value={paper.font} onChange={(e) => onPaper({ ...paper, font: e.target.value })}>
