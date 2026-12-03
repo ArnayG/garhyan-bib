@@ -55,7 +55,9 @@ describe.skipIf(!DIR)(`all styles, shard ${SHARD + 1}/${SHARDS}`, () => {
           if (c.error) failures.push(`${id} cite ${it.type}: ${c.error}`);
           else if (!c.text.trim()) failures.push(`${id} cite ${it.type}: empty`);
         }
-        if (e.info.hasBibliography && bib.entries.length < items.length * 0.5) failures.push(`${id}: only ${bib.entries.length} entries`);
+        // Some styles (German legal, note styles) list only certain types in the bibliography on purpose;
+        // the app shows the rest in the omitted-sources section. Only an empty bibliography is a failure.
+        if (e.info.hasBibliography && bib.entries.length === 0) failures.push(`${id}: empty bibliography`);
       } catch (err) {
         failures.push(`${id} load: ${err instanceof Error ? err.message : String(err)}`);
       }

@@ -153,6 +153,18 @@ export function looksLikeCitation(q: string): boolean {
   return punct >= 5 && /\b(19|20)\d{2}\b/.test(q);
 }
 
+/** Pulls the title out of a pasted reference (quoted MLA/Chicago/IEEE titles, or the sentence after an APA/Harvard year). */
+export function citationTitle(q: string): string | null {
+  const quoted = q.match(/[“"]([^”"]{8,300}?)[,.]?[”"]/);
+  if (quoted) return quoted[1].trim();
+  const afterYear = q.match(/\(?\b(?:1[5-9]|20)\d{2}[a-z]?(?:,\s*[A-Z][a-z]+(?:\s+\d{1,2})?)?(?:\)\.?|\.)\s+(.{8,300}?)(?:[.?!](?:\s|$)|$)/);
+  if (afterYear) {
+    const t = afterYear[1].replace(/\s*\[[^\]]*\]\s*$/, "").trim();
+    if (t.split(/\s+/).length >= 2) return t;
+  }
+  return null;
+}
+
 function looksLikeBookQuery(q: string): boolean {
   const t = tokens(q, true);
   return t.length <= 8 && !/\b(19|20)\d{2}\b/.test(q) && !/[,;:()]/.test(q);
@@ -199,7 +211,11 @@ export function scoreCandidate(q: string, c: Candidate, opts: { citationLike: bo
   else if (nt.startsWith(nq) && nq.length > 8) s += 0.1; // query is the main title, record adds a subtitle
 
   if (families.some((f) => f && tokens(f).some((ft) => qTokens.has(ft)))) s += 0.12;
-  if (qYears.length && year) s += qYears.includes(year) ? 0.1 : -0.08;
+  if (qYears.length && year) {
+    const off = Math.min(...qYears.map((y) => Math.abs(y - year)));
+    // A pasted reference names its year; reposts and later editions with other years are rarely what was meant.
+    s += off === 0 ? 0.1 : opts.citationLike && off > 1 ? -0.35 : -0.08;
+  }
   s += 0.1 * completeness(it);
   if (c.cites) s += 0.12 * Math.min(1, Math.log10(1 + c.cites) / 5);
   if (BAD_TYPES.test(String(it.type))) s -= 0.1;
@@ -274,9 +290,11 @@ export function rankCandidates(q: string, cands: Candidate[], limit = 8): Candid
 export async function searchWorks(q: string, opts: { timeoutMs?: number; limit?: number } = {}): Promise<{ candidates: Candidate[]; warnings: string[] }> {
   const timeoutMs = opts.timeoutMs ?? 5000;
   const query = q.trim().slice(0, 300);
+  const title = looksLikeCitation(query) ? citationTitle(query) : null;
   const results = await Promise.allSettled([
     crossref(query, timeoutMs),
     openAlex(query, timeoutMs),
+    ...(title ? [openAlex(title, timeoutMs), crossref(title, timeoutMs)] : []),
     openLibrary(query, Math.min(timeoutMs, 4500)),
     googleBooks(query, Math.min(timeoutMs, 4000)),
   ]);
