@@ -4,9 +4,10 @@
  * document info dictionary) and inflates Flate streams to scan the first pages'
  * text.
  */
+import { latin1 } from "./bytes";
 import { normalizeDoi } from "./text/identifiers";
 
-export type PdfFindings = { doi?: string; arxiv?: string; isbn?: string; title?: string; pages?: number };
+type PdfFindings = { doi?: string; arxiv?: string; isbn?: string; title?: string; pages?: number };
 
 const DOI_RE = /\b(10\.\d{4,9}\/[^\s"<>(){}[\]]+[^\s"<>(){}[\].,;:'])/i;
 // arXiv's own margin stamp: "arXiv:1706.03762v7  [cs.CL]  2 Aug 2023". Bare "arXiv:..." in the
@@ -16,12 +17,6 @@ const ARXIV_STAMP_RE = /arXiv:\s*(\d{4}\.\d{4,5}(?:v\d+)?|[a-z-]+(?:\.[A-Z]{2})?
 const FIRST_PAGES = 3;
 const ISBN_RE = /\bISBN(?:-1[03])?:?\s*((?:97[89][-\s]?)?\d{1,5}[-\s]?\d{1,7}[-\s]?\d{1,7}[-\s]?[\dX])\b/i;
 
-function latin1(bytes: Uint8Array): string {
-  let s = "";
-  const CHUNK = 0x8000;
-  for (let i = 0; i < bytes.length; i += CHUNK) s += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
-  return s;
-}
 
 /** Inflates a Flate stream, keeping whatever came out before any error (trailing bytes, truncation). */
 async function inflate(data: Uint8Array): Promise<Uint8Array | null> {
@@ -76,6 +71,11 @@ function decodePdfString(raw: string): string {
   return raw;
 }
 
+/** A (literal string) with its backslash escapes dropped, decoded. */
+const literalString = (s: string) => decodePdfString(s.replace(/\\(.)/g, "$1"));
+/** A <hex string> as char codes. */
+const hexString = (h: string) => h.replace(/\s/g, "").replace(/../g, (x) => String.fromCharCode(parseInt(x, 16)));
+
 function cleanDoi(d: string): string | undefined {
   try {
     return normalizeDoi(d.replace(/[.,;)\]]+$/, "")) ?? undefined;
@@ -104,8 +104,10 @@ export async function readPdf(file: Blob, opts: { maxStreams?: number } = {}): P
   const xmpDoi = raw.match(/<prism:doi>\s*([^<\s]+)\s*<\/prism:doi>/i)?.[1] ?? raw.match(/<dc:identifier>\s*(?:doi:)?\s*(10\.[^<\s]+)\s*<\/dc:identifier>/i)?.[1];
   if (xmpDoi) out.doi = cleanDoi(xmpDoi);
   const xmpTitle = raw.match(/<dc:title>\s*<rdf:Alt>\s*<rdf:li[^>]*>([^<]+)<\/rdf:li>/i)?.[1];
-  const infoTitle = raw.match(/\/Title\s*\(((?:[^()\\]|\\.)*)\)/)?.[1] ?? raw.match(/\/Title\s*<([0-9A-Fa-f\s]{8,})>/)?.[1]?.replace(/\s/g, "").replace(/../g, (h) => String.fromCharCode(parseInt(h, 16)));
-  out.title = plausibleTitle(xmpTitle ? xmpTitle.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">") : infoTitle ? decodePdfString(infoTitle.replace(/\\(.)/g, "$1")) : undefined);
+  const infoLiteral = raw.match(/\/Title\s*\(((?:[^()\\]|\\.)*)\)/)?.[1];
+  const infoHex = infoLiteral === undefined ? raw.match(/\/Title\s*<([0-9A-Fa-f\s]{8,})>/)?.[1] : undefined;
+  const infoTitle = infoLiteral ?? (infoHex === undefined ? undefined : hexString(infoHex));
+  out.title = plausibleTitle(xmpTitle ? xmpTitle.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">") : infoTitle ? literalString(infoTitle) : undefined);
   if (!out.doi) {
     const d = raw.match(/\/DOI\s*\(([^)]+)\)/)?.[1] ?? raw.match(/doi\.org\/(10\.\d{4,9}\/[^\s)>"]+)/i)?.[1];
     if (d) out.doi = cleanDoi(d);
@@ -143,9 +145,9 @@ export async function readPdf(file: Blob, opts: { maxStreams?: number } = {}): P
       const d = body.match(/\/DOI\s*\(([^)]+)\)/)?.[1];
       if (d) out.doi = cleanDoi(d);
       const t = body.match(/\/Title\s*\(((?:[^()\\]|\\.)*)\)/)?.[1];
-      if (t && !out.title) out.title = plausibleTitle(decodePdfString(t.replace(/\\(.)/g, "$1")));
+      if (t && !out.title) out.title = plausibleTitle(literalString(t));
       const tHex = !t ? body.match(/\/Title\s*<([0-9A-Fa-f\s]+)>/)?.[1] : undefined;
-      if (tHex && !out.title) out.title = plausibleTitle(decodePdfString(tHex.replace(/\s/g, "").replace(/../g, (h) => String.fromCharCode(parseInt(h, 16)))));
+      if (tHex && !out.title) out.title = plausibleTitle(decodePdfString(hexString(tHex)));
       if (out.doi) break;
       continue;
     }
@@ -167,8 +169,12 @@ export async function readPdf(file: Blob, opts: { maxStreams?: number } = {}): P
       continue;
     }
     if (body.length >= 2000) pagesSeen++;
+    // Earlier text had no DOI, so only the new text and a little before it (a "doi.org/" cut off by the
+    // stream boundary) need searching. Starting at a space keeps \b matching as in the full text.
+    const from = Math.max(0, text.lastIndexOf(" ", text.length - 64));
     text += " " + pageText;
-    const d = text.match(/doi\.org\/\s*(10\.\d{4,9}\/\S+)/i)?.[1] ?? text.match(/\bdoi:?\s*(10\.\d{4,9}\/\S+)/i)?.[1] ?? text.match(DOI_RE)?.[1];
+    const fresh = text.slice(from);
+    const d = fresh.match(/doi\.org\/\s*(10\.\d{4,9}\/\S+)/i)?.[1] ?? fresh.match(/\bdoi:?\s*(10\.\d{4,9}\/\S+)/i)?.[1] ?? fresh.match(DOI_RE)?.[1];
     if (d) {
       out.doi = cleanDoi(d);
       break;

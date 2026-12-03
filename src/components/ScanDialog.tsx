@@ -6,6 +6,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
+import Dialog, { useEscape } from "./Dialog";
 
 type Detector = { detect: (v: HTMLVideoElement) => Promise<{ rawValue: string }[]> };
 
@@ -84,11 +85,7 @@ export default function ScanDialog({ onIsbn, onClose }: { onIsbn: (isbn: string)
     };
   }, [onIsbn]);
 
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", k);
-    return () => window.removeEventListener("keydown", k);
-  }, [onClose]);
+  useEscape(onClose);
 
   const text = {
     start: t("Starting the camera…"),
@@ -98,20 +95,14 @@ export default function ScanDialog({ onIsbn, onClose }: { onIsbn: (isbn: string)
   }[msg];
 
   return (
-    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="dialog narrow" role="dialog" aria-modal="true" aria-labelledby="scan-title">
-        <div className="dialog-head">
-          <h2 id="scan-title">{t("Scan a book")}</h2>
-          <button type="button" className="close" aria-label={t("Close")} onClick={onClose}>×</button>
+    <Dialog titleId="scan-title" title={t("Scan a book")} onClose={onClose}>
+      <div className="dialog-body">
+        <div className="scan-view">
+          <video ref={video} muted playsInline aria-label={t("Camera preview")} />
+          {!error && <span className="scan-line" aria-hidden />}
         </div>
-        <div className="dialog-body">
-          <div className="scan-view">
-            <video ref={video} muted playsInline aria-label={t("Camera preview")} />
-            {!error && <span className="scan-line" aria-hidden />}
-          </div>
-          <p className={`scan-msg${error ? " error" : ""}`} role="status">{text}</p>
-        </div>
+        <p className={`scan-msg${error ? " error" : ""}`} role="status">{text}</p>
       </div>
-    </div>
+    </Dialog>
   );
 }

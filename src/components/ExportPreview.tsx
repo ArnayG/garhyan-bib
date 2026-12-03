@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { RenderedBibliography } from "@/lib/formats/rendered";
 import { useT } from "@/lib/i18n";
 
@@ -63,7 +63,7 @@ export default function ExportPreview({ bib, paper, onPaper, scope, onCopy, onEx
   const ls = bib.format.lineSpacing || 1;
   const lh = ls >= 2 ? 2 : ls >= 1.5 ? 1.6 : 1.25;
   const sans = /arial|calibri|helvetica/i.test(paper.font);
-  const words = countWords([bib.title, ...bib.entries.map((e) => e.text ?? e.html.replace(/<[^>]+>/g, " "))].join(" "));
+  const words = useMemo(() => countWords([bib.title, ...bib.entries.map((e) => e.text ?? e.html.replace(/<[^>]+>/g, " "))].join(" ")), [bib.title, bib.entries]);
   const n = bib.entries.length;
 
   return (

@@ -3,12 +3,11 @@
  * Moving a project to another device without an account: the project is
  * compressed into the link's #fragment, which browsers never send to a server.
  */
-import type { Project } from "./types";
+import { latin1 } from "./bytes";
+import type { CslItem, Project } from "./types";
 
 function toB64Url(bytes: Uint8Array): string {
-  let s = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return btoa(latin1(bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
 function fromB64Url(s: string): Uint8Array {
@@ -29,7 +28,7 @@ export async function projectToLink(p: Project): Promise<string> {
   return `${location.origin}/#p=${toB64Url(packed)}`;
 }
 
-export type Transferred = { name: string; styleId: string; locale: string; items: Project["sources"][number]["csl"][] };
+export type Transferred = { name: string; styleId: string; locale: string; items: CslItem[] };
 
 export async function linkToProject(hash: string): Promise<Transferred | null> {
   const m = hash.match(/[#&]p=([A-Za-z0-9_-]+)/);
