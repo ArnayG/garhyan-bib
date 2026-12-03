@@ -30,6 +30,12 @@ const nextConfig: NextConfig = {
           { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
         ],
       },
+      {
+        // Bundled CSL styles, locales and their indexes. Unhashed names, so cache for a day
+        // and revalidate in the background rather than marking them immutable.
+        source: "/csl/:path*",
+        headers: [{ key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=604800" }],
+      },
     ];
   },
 };
