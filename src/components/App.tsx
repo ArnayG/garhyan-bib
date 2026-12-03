@@ -592,8 +592,8 @@ export default function App() {
           {omitted.length > 0 && (
             <>
               <p className="omitted-note">
-                {omitted.length === 1 ? "This source isn't" : "These sources aren't"} listed in the bibliography in this style, which cites
-                well-known reference works and similar sources only in notes or the text:
+                {omitted.length === 1 ? "This source isn't" : "These sources aren't"} listed in the bibliography in this style. The style cites
+                {omitted.length === 1 ? " it" : " them"} only in notes or the text:
               </p>
               <ol className="entries">
                 {omitted.map((src) => {
