@@ -68,6 +68,11 @@ export default function AccountDialog({ account, onClose, onClearLocal, onDone }
             }}
           >
             <div className="dialog-body">
+              <p style={{ color: "var(--faint)", fontSize: 15, marginBottom: 14 }}>
+                {mode === "signup"
+                  ? t("An account keeps your projects in sync across devices. The projects already in this browser are added to it.")
+                  : t("Sign in to sync your projects across devices.")}
+              </p>
               {account.google && (
                 <>
                   <button type="button" className="btn google-btn" onClick={() => account.signInWithGoogle()}>
@@ -77,11 +82,6 @@ export default function AccountDialog({ account, onClose, onClearLocal, onDone }
                   <div className="or"><span>{t("or use a username")}</span></div>
                 </>
               )}
-              <p style={{ color: "var(--faint)", fontSize: 15, marginBottom: 14 }}>
-                {mode === "signup"
-                  ? t("An account keeps your projects in sync across devices. The projects already in this browser are added to it.")
-                  : t("Sign in to sync your projects across devices.")}
-              </p>
               <label className="field" htmlFor="acct-user">
                 <span>{t("Username")}</span>
                 <input id="acct-user" autoFocus autoComplete="username" autoCapitalize="none" spellCheck={false} value={username} onChange={(e) => setUsername(e.target.value)} required />
