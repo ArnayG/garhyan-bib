@@ -250,6 +250,23 @@ export function prepareItem(item: CslItem, info: StyleInfo, transformTitles = tr
     const site = typeof out["container-title"] === "string" ? out["container-title"] : "";
     out["container-title"] = site ? `${out.title.replace(/[.\s]+$/, "")}. ${site}` : out.title;
   }
+  // MLA 9 cites generative AI with the prompt as the title and the tool as the container:
+  // "“Describe the symbolism...” prompt. ChatGPT, 13 Feb. version, OpenAI, 8 Mar. 2023, chat.openai.com."
+  if (/^modern-language-association/.test(info.id) && out.type === "software" && /large language model/i.test(String(out.genre ?? "")) && typeof out.note === "string" && out.note.trim()) {
+    const company = Array.isArray(out.author) ? (out.author as { literal?: string; family?: string }[]).map((a) => a.literal ?? a.family).filter(Boolean).join(", ") : "";
+    const tool = String(out.title ?? "");
+    const esc = (x: string) => x.replace(/&/g, "&#38;").replace(/</g, "&#60;").replace(/>/g, "&#62;");
+    const prompt = esc(out.note.trim().replace(/^["\u201c]+|["\u201d]+$/g, ""));
+    // The genre slot prints unquoted and uncapitalised, which is where MLA's description goes.
+    out.type = "webpage";
+    out.genre = `<span class="nocase">\u201c${prompt}\u201d prompt</span>`;
+    out["container-title"] = [esc(tool), out.version ? `<span class="nocase">${esc(String(out.version))} version</span>` : ""].filter(Boolean).join(", ");
+    if (company) out.publisher = company;
+    delete out.title;
+    delete out.author;
+    delete out.version;
+    delete out.note;
+  }
   // APA 7 cites Wikipedia with no author or publisher: "Oil painting. (2019). In Wikipedia."
   // (APA's CSL otherwise promotes the publisher of encyclopedia entries to author.)
   if (/^apa/.test(info.id) && /^wikipedia$/i.test(String(out["container-title"] ?? "")) && !(Array.isArray(out.author) && out.author.length)) {
@@ -455,8 +472,8 @@ export class CiteEngine {
   }
 
   /** True when the style renders an empty bibliography entry for this item. */
-  private printsNothing(id: string): boolean {
-    const probe = this.newEngine();
+  /** Whether the style leaves this item out of the bibliography. Pass one probe engine for a whole pass. */
+  private printsNothing(id: string, probe: CslEngine = this.newEngine()): boolean {
     try {
       probe.updateItems([id]);
       const [, strings] = probe.makeBibliography() as [unknown, string[]];
@@ -581,7 +598,12 @@ export class CiteEngine {
         // citeproc drops entries a style prints nothing for (e.g. APA personal
         // communications) from the strings but keeps their ids, which would shift
         // every later entry onto the wrong source. Find and remove those ids.
-        if (ids.length !== strings.length) ids = ids.filter((id) => !this.printsNothing(id));
+        if (ids.length !== strings.length) {
+          // One processor for the whole check: building one per item made large
+          // bibliographies take seconds. Items can't change during this pass.
+          const probe = this.newEngine();
+          ids = ids.filter((id) => !this.printsNothing(id, probe));
+        }
         if (ids.length !== strings.length) throw new Error("Bibliography entries didn't line up with sources.");
         rendered = strings.map((s, i) => {
           const html = sanitizeHtml(postProcess(entryInner(s), this.styleId));

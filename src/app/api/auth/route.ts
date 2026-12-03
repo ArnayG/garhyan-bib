@@ -6,21 +6,23 @@
  */
 import { changePassword, checkLogin, createSession, createUser, endSession, normalizeUsername, rateLimit, removeAccount } from "@/lib/server/auth";
 import { configured } from "@/lib/server/db";
+import { googleConfigured } from "@/lib/server/google";
 import { badOrigin, clearSessionCookie, clientIp, currentUser, json, setSessionCookie } from "@/lib/server/http";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  if (!configured()) return json({ configured: false, user: null });
+  if (!configured()) return json({ configured: false, google: false, user: null });
+  const google = googleConfigured();
   try {
     const { user } = await currentUser();
-    return json({ configured: true, user: user ? { username: user.username } : null });
+    return json({ configured: true, google, user: user ? { username: user.username, google: !!user.google, hasPassword: !!user.hasPassword, email: user.email } : null });
   } catch {
-    return json({ configured: true, user: null, error: "Couldn't reach the account service." }, 503);
+    return json({ configured: true, google, user: null, error: "Couldn't reach the account service." }, 503);
   }
 }
 
-type Body = { action?: string; username?: string; password?: string; newPassword?: string };
+type Body = { action?: string; username?: string; password?: string; newPassword?: string; confirm?: string };
 
 export async function POST(req: Request) {
   if (!configured()) return json({ error: "Accounts aren't available right now." }, 503);
@@ -73,7 +75,11 @@ export async function POST(req: Request) {
         const { user, token } = await currentUser();
         if (!user) return json({ error: "Sign in first." }, 401);
         if (!(await rateLimit(`del:${user.id}`, 10, 900))) return json({ error: "Too many attempts. Try again later." }, 429);
-        if (!(await checkLogin(user.username, password))) return json({ error: "Wrong password." }, 401);
+        if (user.hasPassword) {
+          if (!(await checkLogin(user.username, password))) return json({ error: "Wrong password." }, 401);
+        } else if (normalizeUsername(typeof body.confirm === "string" ? body.confirm : "") !== user.username) {
+          return json({ error: "Type your username to confirm." }, 400);
+        }
         await removeAccount(user);
         await endSession(token);
         await clearSessionCookie();

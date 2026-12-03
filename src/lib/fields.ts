@@ -103,7 +103,7 @@ export const TYPES: TypeDef[] = [
     fields: [TITLE, f("container-title", "Dictionary"), f("edition", "Edition"), PUBLISHER, ISSUED, ACCESSED, URL],
   },
   {
-    key: "article", type: "article", label: "Preprint", roles: ["author"],
+    key: "article", type: "article", label: "Preprint (arXiv, bioRxiv)", roles: ["author"],
     fields: [TITLE, f("publisher", "Repository", "text", "e.g. arXiv, bioRxiv"), f("number", "Identifier", "text", "e.g. arXiv:1706.03762"), f("genre", "Type", "text", "e.g. Preprint"), ISSUED, DOI, URL],
   },
   {
@@ -183,7 +183,7 @@ export const TYPES: TypeDef[] = [
     fields: [TITLE, f("genre", "Type"), f("event-title", "Event"), f("event-place", "Location"), PUBLISHER, ISSUED, URL],
   },
   {
-    key: "email", type: "personal_communication", label: "Email or letter", preset: { genre: "Email" }, roles: ["author", "recipient"],
+    key: "email", type: "personal_communication", label: "Email", preset: { genre: "Email" }, roles: ["author", "recipient"],
     fields: [TITLE, f("genre", "Type"), ISSUED],
   },
   {
@@ -251,6 +251,37 @@ export const TYPES: TypeDef[] = [
     fields: [TITLE, f("container-title", "Reference work"), PUBLISHER, ISSUED, ACCESSED, URL],
   },
   {
+    key: "ai-chat", type: "software", label: "AI chat (ChatGPT, Claude, Gemini)", preset: { genre: "Large language model" }, roles: ["author"],
+    fields: [
+      f("title", "AI tool", "text", "e.g. ChatGPT, Claude, Gemini"),
+      f("version", "Model or version", "text", "e.g. GPT-5, Claude Opus 5.5, Mar 14 version"),
+      f("note", "Prompt", "long", "The prompt you used. MLA and Chicago include it"),
+      f("genre", "Description"),
+      f("issued", "Date of the chat", "date", "YYYY-MM-DD"),
+      f("URL", "URL", "text", "Link to the tool, or a shared link to the chat"),
+    ],
+  },
+  {
+    key: "reddit", type: "post", label: "Reddit post or comment", preset: { "container-title": "Reddit" }, roles: ["author"],
+    fields: [TITLE, f("container-title", "Platform"), f("genre", "Post type", "text", "e.g. Online forum post, Comment"), ISSUED, ACCESSED, URL],
+  },
+  {
+    key: "tiktok", type: "motion_picture", label: "TikTok video", preset: { publisher: "TikTok", genre: "Video" }, roles: ["author"],
+    fields: [f("title", "Caption", "text", "The first words of the caption, if the video has no title"), f("publisher", "Platform"), f("genre", "Format"), ISSUED, ACCESSED, URL],
+  },
+  {
+    key: "ted-talk", type: "motion_picture", label: "TED talk", preset: { publisher: "TED Conferences", genre: "Video" }, roles: ["author", "director"],
+    fields: [TITLE, f("publisher", "Publisher"), f("genre", "Format"), ISSUED, ACCESSED, URL],
+  },
+  {
+    key: "manual", type: "report", label: "Manual or documentation", preset: { genre: "Manual" }, roles: ["author", "editor"],
+    fields: [TITLE, f("version", "Version"), f("edition", "Edition"), f("genre", "Type"), PUBLISHER, PLACE, ISSUED, ACCESSED, URL],
+  },
+  {
+    key: "letter", type: "personal_communication", label: "Letter", preset: { genre: "Letter" }, roles: ["author", "recipient"],
+    fields: [TITLE, f("genre", "Type"), f("archive", "Archive or collection"), ISSUED],
+  },
+  {
     key: "document", type: "document", label: "Other document", roles: ["author", "editor"],
     fields: [TITLE, f("genre", "Type"), PUBLISHER, PLACE, ISSUED, URL],
   },
@@ -280,5 +311,72 @@ export function typeDef(type: string): TypeDef {
 
 /** Picker groups, most common first (like MyBib). */
 export const COMMON_KEYS = ["webpage", "article-journal", "book", "chapter", "article-newspaper", "motion_picture", "article-magazine", "report", "thesis", "post-weblog"];
+
+/** Groups for the "More" source picker. Keys missing here land in "Other". */
+export const TYPE_GROUPS: { label: string; keys: string[] }[] = [
+  { label: "Online", keys: ["webpage", "post-weblog", "post", "reddit", "tiktok", "ai-chat", "software", "dataset", "email"] },
+  { label: "Articles and papers", keys: ["article-journal", "article-newspaper", "article-magazine", "paper-conference", "article", "thesis", "report", "press-release", "review", "review-book", "periodical", "figure"] },
+  { label: "Books and reference", keys: ["book", "chapter", "edited-book", "textbook", "entry-encyclopedia", "entry-dictionary", "entry", "classic", "manual", "pamphlet", "musical_score", "map", "standard", "patent"] },
+  { label: "Film, audio and events", keys: ["motion_picture", "ted-talk", "broadcast", "tv-episode", "song", "graphic", "interview", "speech", "presentation", "performance", "event"] },
+  { label: "Legal and government", keys: ["legal_case", "legislation", "bill", "hearing", "regulation", "treaty", "government"] },
+  { label: "Archives and other", keys: ["manuscript", "collection", "letter", "personal_communication", "document"] },
+];
+
+/** Extra words people search the picker with. */
+export const TYPE_ALIASES: Record<string, string> = {
+  webpage: "website site web page online article url link",
+  "post-weblog": "blog substack medium",
+  post: "social tweet x twitter instagram facebook threads bluesky linkedin mastodon",
+  reddit: "subreddit forum thread comment",
+  tiktok: "short video reel",
+  "ai-chat": "chatgpt openai claude anthropic gemini copilot llm artificial intelligence prompt generative",
+  software: "app code github program computer",
+  dataset: "data spreadsheet",
+  email: "e-mail message",
+  "article-journal": "journal academic scholarly paper peer reviewed research study database",
+  "article-newspaper": "news newspaper nyt times",
+  "article-magazine": "magazine",
+  "paper-conference": "proceedings conference",
+  article: "arxiv biorxiv medrxiv ssrn working paper",
+  thesis: "dissertation phd masters",
+  report: "white paper technical",
+  "press-release": "press release announcement",
+  review: "critique",
+  periodical: "issue journal magazine whole",
+  figure: "chart graph table diagram",
+  book: "novel monograph",
+  chapter: "section anthology",
+  "edited-book": "anthology collection editor",
+  textbook: "ebook kindle e-book",
+  "entry-encyclopedia": "encyclopedia britannica wikipedia",
+  "entry-dictionary": "dictionary definition merriam oxford",
+  classic: "bible quran torah religious scripture ancient",
+  manual: "documentation docs guide handbook instructions",
+  pamphlet: "brochure leaflet flyer",
+  musical_score: "sheet music",
+  standard: "iso ieee ansi",
+  motion_picture: "movie film video youtube vimeo dvd documentary",
+  "ted-talk": "ted tedx talk",
+  broadcast: "podcast radio episode",
+  "tv-episode": "television tv show series",
+  song: "music album track spotify",
+  graphic: "art artwork painting photo photograph image illustration",
+  interview: "interview",
+  speech: "lecture talk address keynote",
+  presentation: "slides powerpoint deck",
+  performance: "play theater theatre concert dance",
+  event: "exhibition conference",
+  legal_case: "court case lawsuit supreme",
+  legislation: "law statute act",
+  bill: "resolution congress",
+  hearing: "congressional testimony",
+  regulation: "rule cfr federal register",
+  treaty: "agreement convention",
+  government: "agency federal state publication",
+  manuscript: "archive archival unpublished",
+  collection: "archive papers",
+  letter: "correspondence",
+  personal_communication: "conversation personal",
+};
 
 export const NAME_ROLES = Object.keys(ROLE_LABELS);

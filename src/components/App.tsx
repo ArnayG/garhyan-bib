@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AccountDialog from "./AccountDialog";
+import CiteTabs, { MODES, type CiteMode } from "./CiteTabs";
 import Editor from "./Editor";
 import Entry from "./Entry";
 import ExportPreview from "./ExportPreview";
@@ -9,7 +10,7 @@ import ImportDialog from "./ImportDialog";
 import StylePicker from "./StylePicker";
 import ThemeToggle from "./ThemeToggle";
 import { copyRich, copyText } from "@/lib/clipboard";
-import { typeDefFor } from "@/lib/fields";
+import { PREFORMATTED_KEY, TYPES, typeDefFor } from "@/lib/fields";
 import { uid, useLibrary } from "@/lib/store";
 import { itemWarnings } from "@/lib/text/clean";
 import { findDuplicate } from "@/lib/text/dedupe";
@@ -27,6 +28,19 @@ const KIND_LABEL: Record<IdentifierKind, string> = {
 
 type Toast = { msg: string; undo?: () => void } | null;
 type Results = { query: string; items: CslItem[]; providers: string[] } | null;
+
+/** True on phone-width screens (for shorter placeholder text). */
+function useNarrow(): boolean {
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 560px)");
+    const on = () => setNarrow(mq.matches);
+    on();
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, []);
+  return narrow;
+}
 
 function year(item: CslItem): string {
   const y = item.issued?.["date-parts"]?.[0]?.[0];
@@ -79,7 +93,10 @@ export default function App() {
   const [progress, setProgress] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ text: string; error?: boolean } | null>(null);
   const [results, setResults] = useState<Results>(null);
-  const [editing, setEditing] = useState<{ item: CslItem; isNew: boolean } | null>(null);
+  const [editing, setEditing] = useState<{ item: CslItem; isNew: boolean; initialKey?: string } | null>(null);
+  const [mode, setMode] = useState<CiteMode>("auto");
+  const modeInfo = MODES.find((m) => m.mode === mode) ?? MODES[0];
+  const narrow = useNarrow();
   const [picker, setPicker] = useState(false);
   const [importing, setImporting] = useState(false);
   const [menu, setMenu] = useState<"project" | "export" | null>(null);
@@ -96,6 +113,28 @@ export default function App() {
     if (toastTimer.current) clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setToast(null), undo ? 7000 : 2600);
   }, []);
+
+  // Back from "Sign in with Google".
+  useEffect(() => {
+    const q = new URLSearchParams(location.search);
+    const err = q.get("auth_error");
+    if (!err && !q.has("signed_in")) return;
+    const why: Record<string, string> = {
+      cancelled: "Google sign-in was cancelled.",
+      expired: "That sign-in link expired. Try again.",
+      state: "Sign-in didn't finish in this browser. Try again.",
+      busy: "Too many sign-in attempts. Wait a few minutes.",
+      unavailable: "Google sign-in isn't available right now.",
+    };
+    const t = setTimeout(() => {
+      showToast(err ? why[err] ?? "Google sign-in failed. Try again." : "Signed in with Google. Your projects are synced.");
+      q.delete("auth_error");
+      q.delete("signed_in");
+      const rest = q.toString();
+      history.replaceState(null, "", location.pathname + (rest ? `?${rest}` : "") + location.hash);
+    }, 0);
+    return () => clearTimeout(t);
+  }, [showToast]);
 
   // A project shared through a transfer link.
   useEffect(() => {
@@ -179,12 +218,29 @@ export default function App() {
     return { added, failed };
   }
 
+  function openType(key: string) {
+    const q = query.trim();
+    const t = TYPES.find((x) => x.key === key);
+    // Carry a typed title (not a link or ID) into the form.
+    const title = q && !q.includes("\n") && detectIdentifier(q).kind === "search" ? q : undefined;
+    const item: CslItem = key === PREFORMATTED_KEY ? { id: uid(), type: "document", _preformatted: q } : { id: uid(), type: t?.type ?? "webpage", ...(title ? { title } : {}) };
+    setResults(null);
+    setEditing({ item, isNew: true, initialKey: key });
+  }
+
   async function submit() {
     const q = query.trim();
     if (!q || busy) return;
     setNotice(null);
     setResults(null);
     const lines = q.split(/\n+/).map((s) => s.trim()).filter(Boolean);
+    if (mode === "preformatted") {
+      const ids = lib.addItems(lines.map((line) => ({ id: uid(), type: "document", _preformatted: line }) as CslItem), "manual");
+      setQuery("");
+      if (ids.length) highlight(ids[ids.length - 1]);
+      setNotice({ text: `Added ${ids.length} pre-formatted citation${ids.length === 1 ? "" : "s"}. They're kept exactly as typed.` });
+      return;
+    }
     setBusy(true);
     try {
       if (lines.length > 1) {
@@ -204,7 +260,12 @@ export default function App() {
       }
       if (res.kind === "search") {
         if (!res.items.length) setNotice({ text: "Nothing found. Try the exact title, or a link, DOI or ISBN." });
-        else setResults({ query: q, items: res.items, providers: res.providers ?? [] });
+        else {
+          // On the Book or Journal tab, show that kind of source first.
+          const prefer = modeInfo.prefer;
+          const items = prefer ? [...res.items].sort((a, b) => Number(!prefer.includes(String(a.type))) - Number(!prefer.includes(String(b.type)))) : res.items;
+          setResults({ query: q, items, providers: res.providers ?? [] });
+        }
         return;
       }
       if (!res.items.length) {
@@ -436,7 +497,14 @@ export default function App() {
             />
           </form>
         ) : (
-          <h1 onDoubleClick={() => setRenaming(true)}>{project.name}</h1>
+          <div className="title-row">
+            <h1 onDoubleClick={() => setRenaming(true)} title="Double-click to rename">{project.name}</h1>
+            <button type="button" className="rename-hint" onClick={() => setRenaming(true)}>
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4" /></svg>
+              <span className="hint-mouse">double-click to rename</span>
+              <span className="hint-touch">rename</span>
+            </button>
+          </div>
         )}
 
         <div className="controls">
@@ -448,8 +516,18 @@ export default function App() {
         </div>
 
         <div className="add">
+          <CiteTabs
+            mode={mode}
+            onMode={(m) => {
+              setMode(m);
+              setResults(null);
+              setNotice(null);
+              inputRef.current?.focus();
+            }}
+            onPickType={openType}
+          />
           <form
-            className="add-row"
+            className={`add-row${busy ? " busy" : ""}`}
             onSubmit={(e) => {
               e.preventDefault();
               submit();
@@ -461,7 +539,7 @@ export default function App() {
               ref={inputRef}
               rows={1}
               value={query}
-              placeholder="Paste a link, DOI or ISBN, or search by title"
+              placeholder={narrow ? modeInfo.short : modeInfo.placeholder}
               onChange={(e) => {
                 setQuery(e.target.value);
                 e.target.style.height = "auto";
@@ -483,15 +561,17 @@ export default function App() {
           <div className="add-meta">
             {progress ? (
               <span>{progress}</span>
+            ) : mode === "preformatted" ? (
+              <span>{lineCount > 1 ? `${lineCount} citations, kept exactly as typed` : "Kept exactly as typed. Italics can be added in Edit"}</span>
             ) : lineCount > 1 ? (
               <span className="detected">{lineCount} lines: each will be looked up</span>
             ) : detected ? (
               <span className="detected">{KIND_LABEL[detected.kind]}{detected.kind !== "search" ? " detected" : ""}</span>
             ) : (
-              <span>Shift+Enter for several at once</span>
+              <span className="kbd-hint">Shift+Enter for several at once</span>
             )}
             <span className="spacer" />
-            <button type="button" className="link-btn" onClick={() => setEditing({ item: { id: uid(), type: "webpage" }, isNew: true })}>
+            <button type="button" className="link-btn" onClick={() => openType(modeInfo.manualKey)}>
               Enter manually
             </button>
             <button type="button" className="link-btn" onClick={() => setImporting(true)}>Import</button>
@@ -558,7 +638,7 @@ export default function App() {
               <p>Everything stays in this browser. Nothing expires, and there&apos;s no account or paywall.</p>
             </div>
           ) : (
-            <ol className={`entries${rendered?.format.hangingIndent ? " hanging" : ""}${numeric ? " numeric" : ""}`}>
+            <ol key={`${project.id}:${project.styleId}`} className={`entries swap${rendered?.format.hangingIndent ? " hanging" : ""}${numeric ? " numeric" : ""}`}>
               {entries.map((e) => {
                 const src = sourceById.get(e.id);
                 if (!src) return null;
@@ -641,6 +721,7 @@ export default function App() {
           key={editing.item.id}
           item={editing.item}
           isNew={editing.isNew}
+          initialKey={editing.initialKey}
           styleId={project.styleId}
           locale={project.locale}
           onCancel={() => setEditing(null)}

@@ -23,6 +23,8 @@ async function post(body: Record<string, string>) {
 export function useAccount(lib: Library) {
   const [configured, setConfigured] = useState(false);
   const [username, setUsername] = useState<string | null>(null);
+  const [google, setGoogle] = useState(false);
+  const [profile, setProfile] = useState<{ google: boolean; hasPassword: boolean; email?: string }>({ google: false, hasPassword: true });
   const [checked, setChecked] = useState(false);
   const [status, setStatus] = useState<SyncStatus>("off");
   const lastSent = useRef<string>("");
@@ -37,7 +39,9 @@ export function useAccount(lib: Library) {
       .then((r) => r.json())
       .then((d) => {
         setConfigured(!!d.configured);
+        setGoogle(!!d.google);
         setUsername(d.user?.username ?? null);
+        if (d.user) setProfile({ google: !!d.user.google, hasPassword: !!d.user.hasPassword, email: d.user.email });
       })
       .catch(() => {})
       .finally(() => setChecked(true));
@@ -124,6 +128,15 @@ export function useAccount(lib: Library) {
 
   return {
     configured,
+    /** "Sign in with Google" is set up on this server. */
+    google,
+    /** How the signed-in account signs in. */
+    profile,
+    signInWithGoogle: () => {
+      // Save first: the page is about to leave for Google.
+      if (username && libRef.current.library) push(libRef.current.library);
+      window.location.assign("/api/auth/google");
+    },
     checked,
     username,
     status,
@@ -139,9 +152,10 @@ export function useAccount(lib: Library) {
     },
     changePassword: async (current: string, next: string) => {
       await post({ action: "password", password: current, newPassword: next });
+      setProfile((p) => ({ ...p, hasPassword: true }));
     },
-    deleteAccount: async (password: string) => {
-      await post({ action: "delete", password });
+    deleteAccount: async (password: string, confirm = "") => {
+      await post({ action: "delete", password, confirm });
       setUsername(null);
       setStatus("off");
     },

@@ -138,18 +138,50 @@ type Props = {
   onSave: (item: CslItem) => void;
   onCancel: () => void;
   onDelete?: () => void;
+  /** Open on this source type (a TYPES key), e.g. from the "Cite a" picker. */
+  initialKey?: string;
 };
 
-export default function Editor({ item, isNew, styleId, locale, onSave, onCancel, onDelete }: Props) {
-  const [draft, setDraft] = useState<CslItem>(item);
-  const [rows, setRows] = useState<NameRow[]>(() => toRows(item));
+export default function Editor({ item, isNew, styleId, locale, onSave, onCancel, onDelete, initialKey }: Props) {
+  const [draft, setDraft] = useState<CslItem>(() => {
+    if (initialKey === PREFORMATTED_KEY) return { ...item, type: "document", _preformatted: item._preformatted ?? "" };
+    const t = initialKey ? TYPES.find((x) => x.key === initialKey) : undefined;
+    return t ? { ...item, type: t.type, ...(t.preset ?? {}) } : item;
+  });
+  // Types like "Government publication" share a CSL type with others and have no preset to tell them apart,
+  // so remember which one was picked.
+  const [chosenKey, setChosenKey] = useState<string | null>(initialKey && initialKey !== PREFORMATTED_KEY ? initialKey : null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const cancelRef = useRef(onCancel);
+  useEffect(() => {
+    cancelRef.current = onCancel;
+  });
+  // Take focus on open, and close on Escape wherever focus is.
+  useEffect(() => {
+    const d = dialogRef.current;
+    const first = d?.querySelector<HTMLElement>("[data-autofocus]") ?? null;
+    (first ?? d)?.focus({ preventScroll: true });
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented) cancelRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  const startType = isNew && initialKey ? TYPES.find((x) => x.key === initialKey) : undefined;
+  const [rows, setRows] = useState<NameRow[]>(() => {
+    const r = toRows(item);
+    return r.length || !startType ? r : [{ key: rowKey++, role: startType.roles[0], org: false, given: "", family: "", literal: "", extra: {} }];
+  });
   const [dates, setDates] = useState<Record<string, string>>(() => {
     const d: Record<string, string> = {};
     for (const k of ["issued", "accessed", "original-date", "event-date", "submitted"]) d[k] = dateToInput(item[k] as CslDate | undefined);
+    if (startType && !d.accessed && startType.fields.some((x) => x.key === "accessed")) d.accessed = dateToInput(today());
     return d;
   });
   const preformatted = typeof draft._preformatted === "string";
-  const def: TypeDef = preformatted ? typeDef("document") : typeDefFor(draft);
+  const chosen = chosenKey ? TYPES.find((t) => t.key === chosenKey) : undefined;
+  const chosenStillFits = !!chosen && chosen.type === draft.type && (!chosen.preset || Object.entries(chosen.preset).every(([k, v]) => draft[k] === v));
+  const def: TypeDef = preformatted ? typeDef("document") : chosen && chosenStillFits ? chosen : typeDefFor(draft);
 
   const full = useMemo(() => {
     let out = applyRows(draft, rows);
@@ -205,6 +237,7 @@ export default function Editor({ item, isNew, styleId, locale, onSave, onCancel,
     }
     const t = TYPES.find((x) => x.key === key);
     if (!t) return;
+    setChosenKey(key);
     setDraft((d) => {
       const next: CslItem = { ...d, type: t.type };
       delete next._preformatted;
@@ -291,7 +324,7 @@ export default function Editor({ item, isNew, styleId, locale, onSave, onCancel,
 
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onCancel()}>
-      <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="editor-title" onKeyDown={(e) => e.key === "Escape" && onCancel()}>
+      <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="editor-title" tabIndex={-1} ref={dialogRef} style={{ outline: "none" }}>
         <div className="dialog-head">
           <h2 id="editor-title">{isNew ? "New source" : "Edit source"}</h2>
           <button type="button" className="close" aria-label="Close" onClick={onCancel}>×</button>

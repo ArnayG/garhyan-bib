@@ -48,6 +48,15 @@ export default function AccountDialog({ account, onClose, onClearLocal, onDone }
             }}
           >
             <div className="dialog-body">
+              {account.google && (
+                <>
+                  <button type="button" className="btn google-btn" onClick={() => account.signInWithGoogle()}>
+                    <svg viewBox="0 0 48 48" width="18" height="18" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 38.2 44 33 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>
+                    Continue with Google
+                  </button>
+                  <div className="or"><span>or use a username</span></div>
+                </>
+              )}
               <p style={{ color: "var(--faint)", fontSize: 15, marginBottom: 14 }}>
                 {mode === "signup"
                   ? "An account keeps your projects in sync across devices. The projects already in this browser are added to it."
@@ -80,7 +89,8 @@ export default function AccountDialog({ account, onClose, onClearLocal, onDone }
           <>
             <div className="dialog-body">
               <p>
-                Signed in as <strong style={{ color: "var(--ink)", fontWeight: 500 }}>{account.username}</strong>.
+                Signed in as <strong style={{ color: "var(--ink)", fontWeight: 500 }}>{account.username}</strong>
+                {account.profile.google ? <> with Google{account.profile.email ? <> ({account.profile.email})</> : null}</> : null}.
               </p>
               <p style={{ marginTop: 6, color: "var(--faint)", fontSize: 15 }}>
                 {account.status === "error" ? "Last sync failed. It will retry when you make a change." : account.status === "syncing" ? "Syncing…" : "Your projects are synced to this account."}
@@ -92,7 +102,10 @@ export default function AccountDialog({ account, onClose, onClearLocal, onDone }
               {error && <div className="notice error">{error}</div>}
             </div>
             <div className="dialog-foot">
-              <button type="button" className="link-btn" onClick={() => setMode("password")}>Change password</button>
+              <button type="button" className="link-btn" onClick={() => setMode("password")}>{account.profile.hasPassword ? "Change password" : "Add a password"}</button>
+              {account.google && !account.profile.google && (
+                <button type="button" className="link-btn" onClick={() => account.signInWithGoogle()}>Link Google</button>
+              )}
               <button type="button" className="link-btn" onClick={() => setMode("delete")}>Delete account</button>
               <span className="spacer" />
               <button
@@ -114,12 +127,18 @@ export default function AccountDialog({ account, onClose, onClearLocal, onDone }
         )}
 
         {mode === "password" && (
-          <form onSubmit={(e) => { e.preventDefault(); run(async () => { await account.changePassword(password, next); onDone("Password changed."); }); }}>
+          <form onSubmit={(e) => { e.preventDefault(); run(async () => { await account.changePassword(password, next); onDone(account.profile.hasPassword ? "Password changed." : "Password added."); }); }}>
             <div className="dialog-body">
-              <label className="field" htmlFor="pw-cur">
-                <span>Current password</span>
-                <input id="pw-cur" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
-              </label>
+              {account.profile.hasPassword ? (
+                <label className="field" htmlFor="pw-cur">
+                  <span>Current password</span>
+                  <input id="pw-cur" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+                </label>
+              ) : (
+                <p style={{ color: "var(--faint)", fontSize: 15, marginBottom: 14 }}>
+                  With a password you can also sign in as <strong style={{ color: "var(--ink)", fontWeight: 500 }}>{account.username}</strong> without Google.
+                </p>
+              )}
               <label className="field" htmlFor="pw-new">
                 <span>New password</span>
                 <input id="pw-new" type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} required minLength={8} />
@@ -129,19 +148,26 @@ export default function AccountDialog({ account, onClose, onClearLocal, onDone }
             <div className="dialog-foot">
               <button type="button" className="link-btn" onClick={() => setMode("manage")}>Back</button>
               <span className="spacer" />
-              <button type="submit" className="btn primary" disabled={busy}>Change password</button>
+              <button type="submit" className="btn primary" disabled={busy}>{account.profile.hasPassword ? "Change password" : "Add password"}</button>
             </div>
           </form>
         )}
 
         {mode === "delete" && (
-          <form onSubmit={(e) => { e.preventDefault(); run(async () => { await account.deleteAccount(password); onDone("Account deleted. Your projects are still in this browser."); }); }}>
+          <form onSubmit={(e) => { e.preventDefault(); run(async () => { await account.deleteAccount(password, password); onDone("Account deleted. Your projects are still in this browser."); }); }}>
             <div className="dialog-body">
               <p>This permanently deletes the account and its synced copy. The projects stay in this browser.</p>
-              <label className="field" htmlFor="del-pw" style={{ marginTop: 14 }}>
-                <span>Password</span>
-                <input id="del-pw" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
-              </label>
+              {account.profile.hasPassword ? (
+                <label className="field" htmlFor="del-pw" style={{ marginTop: 14 }}>
+                  <span>Password</span>
+                  <input id="del-pw" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+                </label>
+              ) : (
+                <label className="field" htmlFor="del-pw" style={{ marginTop: 14 }}>
+                  <span>Type your username, {account.username}, to confirm</span>
+                  <input id="del-pw" autoComplete="off" autoCapitalize="none" spellCheck={false} value={password} onChange={(e) => setPassword(e.target.value)} required />
+                </label>
+              )}
               {error && <div className="notice error">{error}</div>}
             </div>
             <div className="dialog-foot">

@@ -7,7 +7,7 @@ export const SESSION_COOKIE = "bib_session";
 export const SESSION_DAYS = 60;
 const SESSION_TTL = SESSION_DAYS * 24 * 3600;
 
-export type User = { id: string; username: string };
+export type User = { id: string; username: string; google?: boolean; hasPassword?: boolean; email?: string };
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
@@ -57,8 +57,9 @@ export async function checkLogin(rawName: string, password: string): Promise<Use
 
 export async function changePassword(userId: string, current: string, next: string): Promise<string | null> {
   const rec = await kv().hgetall(`user:${userId}`);
-  if (!rec?.passwordHash) return "Account not found.";
-  if (!(await verifyPassword(current, rec.passwordHash))) return "Your current password is wrong.";
+  if (!rec?.username) return "Account not found.";
+  // Accounts made with Google can add a password; everyone else must confirm the current one.
+  if (rec.passwordHash && !(await verifyPassword(current, rec.passwordHash))) return "Your current password is wrong.";
   const bad = passwordProblem(next, rec.username);
   if (bad) return bad;
   await kv().hset(`user:${userId}`, { passwordHash: await hashPassword(next) });
@@ -77,7 +78,7 @@ export async function sessionUser(token: string | undefined): Promise<User | nul
   const id = await kv().get(`sess:${sha256(token)}`);
   if (!id) return null;
   const rec = await kv().hgetall(`user:${id}`);
-  return rec?.username ? { id, username: rec.username } : null;
+  return rec?.username ? { id, username: rec.username, google: !!rec.google, hasPassword: !!rec.passwordHash, email: rec.email || undefined } : null;
 }
 
 export async function endSession(token: string | undefined) {
@@ -86,5 +87,8 @@ export async function endSession(token: string | undefined) {
 
 /** Removes the account record, its username claim and its synced library. */
 export async function removeAccount(user: User) {
-  await kv().del(`user:${user.id}`, `uname:${user.username}`, `lib:${user.id}`);
+  const rec = await kv().hgetall(`user:${user.id}`);
+  const keys = [`user:${user.id}`, `uname:${user.username}`, `lib:${user.id}`];
+  if (rec?.google) keys.push(`google:${rec.google}`);
+  await kv().del(...keys);
 }
