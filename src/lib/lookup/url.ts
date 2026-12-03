@@ -687,6 +687,40 @@ async function doiFromPii(pii: string, timeoutMs: number): Promise<string | unde
   return r.data?.message?.items?.[0]?.DOI?.toLowerCase();
 }
 
+/**
+ * Many news sites (NYT, CNN, Reuters, WSJ…) block server requests. Their
+ * articles are almost always in the Internet Archive, so read the metadata
+ * from the archived copy instead (the citation still uses the original URL).
+ */
+async function archivedPage(original: string, timeoutMs: number): Promise<Found | null> {
+  try {
+    const avail = await apiJson<{ archived_snapshots?: { closest?: { available?: boolean; url?: string; timestamp?: string } } }>(
+      `https://archive.org/wayback/available?url=${encodeURIComponent(original)}`,
+      { timeoutMs: Math.min(timeoutMs, 4000) },
+    );
+    const snap = avail.data?.archived_snapshots?.closest;
+    if (!snap?.available || !snap.timestamp) return null;
+    // "id_" asks for the page exactly as captured, without the archive's toolbar.
+    const res = await safeFetch(`https://web.archive.org/web/${snap.timestamp}id_/${original}`, { timeoutMs: Math.min(timeoutMs, 6000) });
+    if (res.status >= 400) return null;
+    const html = decodeBody(res.body, res.contentType);
+    if (BLOCK_MARKERS.test(html.slice(0, 30000)) && !/<meta[^>]+(citation_title|og:title)/i.test(html)) return null;
+    const ex = extractPage(html, original);
+    if (!ex.rich || !ex.item.title) return null;
+    const item = { ...ex.item, URL: cleanUrl(original), accessed: todayDate() };
+    return { item, provider: "Page metadata (archived copy)", warnings: ["The site blocks automated access, so details were read from the Internet Archive's copy. Check the date if the article was updated."] };
+  } catch {
+    return null;
+  }
+}
+
+/** For blocked or unreachable pages: the archived copy if there is one, else what the link itself tells us. */
+async function blockedFallback(url: string, warning: string, timeoutMs: number): Promise<UrlLookupResult> {
+  const archived = await archivedPage(url, timeoutMs);
+  if (archived) return { found: archived, url, siteName: archived.item["container-title"] as string | undefined };
+  return { found: urlOnlyItem(url, [warning]), url };
+}
+
 export async function lookupUrl(raw: string, opts: { timeoutMs?: number } = {}): Promise<UrlLookupResult> {
   const timeoutMs = opts.timeoutMs ?? 6000;
   const input = normalizeInputUrl(raw);
@@ -719,7 +753,7 @@ export async function lookupUrl(raw: string, opts: { timeoutMs?: number } = {}):
     if (doiHit) return { found: { ...doiHit, item: { ...doiHit.item, URL: cleanUrl(u.href) } }, url: u.href };
     if (e instanceof SafeFetchError && (e.code === "blocked" || e.code === "invalid_url")) return { found: null, error: e.message };
     const msg = e instanceof SafeFetchError ? e.message : "Couldn't load that page.";
-    return { found: urlOnlyItem(u.href, [`${msg} We filled in what we could from the link; please check the title, author and date.`]), url: u.href };
+    return blockedFallback(u.href, `${msg} We filled in what we could from the link; please check the title, author and date.`, timeoutMs);
   }
 
   const finalUrl = res.url;
@@ -736,7 +770,9 @@ export async function lookupUrl(raw: string, opts: { timeoutMs?: number } = {}):
         : res.status === 404 || res.status === 410
           ? "That page wasn't found (404); the link may be broken."
           : `The site returned an error (HTTP ${res.status}).`;
-      return { found: urlOnlyItem(finalUrl, [`${why} We filled in what we could from the link; please check the title, author and date.`]), url: finalUrl };
+      const warning = `${why} We filled in what we could from the link; please check the title, author and date.`;
+      if (blocked || res.status >= 500) return blockedFallback(finalUrl, warning, timeoutMs);
+      return { found: urlOnlyItem(finalUrl, [warning]), url: finalUrl };
     }
     // Non-HTML (image, audio, file)
     const f = urlOnlyItem(finalUrl, ["This link isn't a web page; please check the details."]);
@@ -768,7 +804,7 @@ export async function lookupUrl(raw: string, opts: { timeoutMs?: number } = {}):
   if (challenge) {
     const doiHit = await urlDoiP;
     if (doiHit) return { found: mergeDoiIntoPage(doiHit, {}, cleanUrl(finalUrl)), url: finalUrl };
-    return { found: urlOnlyItem(finalUrl, ["The site blocked automated access, so we couldn't read the page. We filled in what we could from the link; please check the title, author and date."]), url: finalUrl };
+    return blockedFallback(finalUrl, "The site blocked automated access, so we couldn't read the page. We filled in what we could from the link; please check the title, author and date.", timeoutMs);
   }
 
   const ex = extractPage(html, finalUrl);
