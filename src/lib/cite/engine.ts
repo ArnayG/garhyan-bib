@@ -348,6 +348,28 @@ function entryInner(html: string): string {
   return (m ? m[1] : html).replace(/>\s*\n\s*</g, "><").trim();
 }
 
+/**
+ * citeproc's range formatters (Chicago's page-range-format especially) read a
+ * shared variable that can be null in some inputs, which throws "Cannot read
+ * properties of null" and loses the whole entry. Fall back to a plain en-dash
+ * range instead.
+ */
+function guardManglers(engine: unknown) {
+  const fun = (engine as { fun?: Record<string, unknown> }).fun;
+  if (!fun) return;
+  for (const key of Object.keys(fun)) {
+    if (!/_mangler$/.test(key) || typeof fun[key] !== "function") continue;
+    const orig = fun[key] as (s: string, ...rest: unknown[]) => string;
+    fun[key] = (s: string, ...rest: unknown[]) => {
+      try {
+        return orig(s, ...rest);
+      } catch {
+        return String(s).replace(/(\d)\s*[-‐‑–]\s*(\d)/g, "$1–$2");
+      }
+    };
+  }
+}
+
 function errMsg(e: unknown): string {
   const m = e instanceof Error ? e.message : String(e);
   return m.length > 200 ? m.slice(0, 200) + "…" : m;
@@ -447,6 +469,7 @@ export class CiteEngine {
   private newEngine(): CslEngine {
     const e = new CSL.Engine(this.sys, this.xml, this.lang, this.forceLang);
     e.setOutputFormat("html");
+    guardManglers(e);
     return e;
   }
 

@@ -38,8 +38,10 @@ export function useEngine(styleId: string | undefined, locale: string | undefine
     if (!engine) return;
     try {
       engine.setItems(items);
+      const b = engine.bibliography();
+      if (b.errors?.length) console.warn("[bib] couldn't format " + JSON.stringify(b.errors));
       // eslint-disable-next-line react-hooks/set-state-in-effect
-      setBib(engine.bibliography());
+      setBib(b);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't format these sources.");
