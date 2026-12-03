@@ -1,5 +1,6 @@
 "use client";
 import { useRef, useState } from "react";
+import { useT } from "@/lib/i18n";
 
 type Props = {
   onImport: (text: string) => Promise<string | null>;
@@ -7,16 +8,17 @@ type Props = {
 };
 
 export default function ImportDialog({ onImport, onClose }: Props) {
+  const t = useT();
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const file = useRef<HTMLInputElement>(null);
 
-  async function run(t: string) {
-    if (!t.trim()) return;
+  async function run(input: string) {
+    if (!input.trim()) return;
     setBusy(true);
     setMsg(null);
-    const err = await onImport(t);
+    const err = await onImport(input);
     setBusy(false);
     if (err) setMsg(err);
   }
@@ -25,15 +27,15 @@ export default function ImportDialog({ onImport, onClose }: Props) {
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="dialog narrow" role="dialog" aria-modal="true" aria-labelledby="import-title" onKeyDown={(e) => e.key === "Escape" && onClose()}>
         <div className="dialog-head">
-          <h2 id="import-title">Import</h2>
-          <button type="button" className="close" aria-label="Close" onClick={onClose}>×</button>
+          <h2 id="import-title">{t("Import")}</h2>
+          <button type="button" className="close" aria-label={t("Close")} onClick={onClose}>×</button>
         </div>
         <div className="dialog-body">
           <p style={{ color: "var(--faint)", fontSize: 15 }}>
-            Paste BibTeX, BibLaTeX, RIS, CSL-JSON, PubMed (NBIB) or a list of links and DOIs, one per line. Or choose a file, including a Bib backup.
+            {t("Paste BibTeX, BibLaTeX, RIS, CSL-JSON, PubMed (NBIB) or a list of links and DOIs, one per line. Or choose a file, including a Bib backup.")}
           </p>
           <label className="field" htmlFor="import-text" style={{ marginTop: 12 }}>
-            <span className="sr-only">Text to import</span>
+            <span className="sr-only">{t("Text to import")}</span>
             <textarea id="import-text" value={text} onChange={(e) => setText(e.target.value)} placeholder={"@article{smith2020,\n  title = {...},\n  ...\n}"} />
           </label>
           {msg && <div className="notice error">{msg}</div>}
@@ -47,17 +49,17 @@ export default function ImportDialog({ onImport, onClose }: Props) {
             onChange={async (e) => {
               const f = e.target.files?.[0];
               if (!f) return;
-              const t = await f.text();
-              setText(t.length > 200_000 ? "" : t);
-              run(t);
+              const content = await f.text();
+              setText(content.length > 200_000 ? "" : content);
+              run(content);
               e.target.value = "";
             }}
           />
-          <button type="button" className="btn" onClick={() => file.current?.click()}>Choose file</button>
+          <button type="button" className="btn" onClick={() => file.current?.click()}>{t("Choose file")}</button>
           <span className="spacer" />
-          <button type="button" className="btn" onClick={onClose}>Cancel</button>
+          <button type="button" className="btn" onClick={onClose}>{t("Cancel")}</button>
           <button type="button" className="btn primary" disabled={busy || !text.trim()} onClick={() => run(text)}>
-            {busy ? <span className="spin" aria-label="Importing" /> : "Import"}
+            {busy ? <span className="spin" aria-label={t("Importing")} /> : t("Import")}
           </button>
         </div>
       </div>

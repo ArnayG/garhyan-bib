@@ -2,6 +2,7 @@
 import { useMemo, useState } from "react";
 import type { CiteEngine } from "@/lib/cite/engine";
 import type { FieldWarning } from "@/lib/text/clean";
+import { useT } from "@/lib/i18n";
 
 const LOCATOR_LABELS: [string, string][] = [
   ["page", "Page"], ["chapter", "Chapter"], ["section", "Section"], ["paragraph", "Paragraph"],
@@ -29,6 +30,7 @@ type Props = {
 };
 
 export default function Entry({ id, html, engine, warnings, fresh, open, onToggleIntext, onEdit, onDelete, onCopy, onCopyIntext, selected, onSelect, onMove, canUp, canDown }: Props) {
+  const t = useT();
   const [locator, setLocator] = useState("");
   const [label, setLabel] = useState("page");
   const note = engine?.info.class === "note";
@@ -54,28 +56,28 @@ export default function Entry({ id, html, engine, warnings, fresh, open, onToggl
           <input
             type="checkbox"
             className="pick"
-            aria-label="Select this source"
+            aria-label={t("Select this source")}
             checked={!!selected}
             onChange={() => {}}
             onClick={(e) => onSelect(!selected, e.shiftKey)}
           />
         )}
-        <button type="button" className="link-btn" onClick={onCopy}>Copy</button>
+        <button type="button" className="link-btn" onClick={onCopy}>{t("Copy")}</button>
         <button type="button" className="link-btn" aria-expanded={open} onClick={onToggleIntext}>
-          {note ? "Footnote" : "In-text"}
+          {note ? t("Footnote") : t("In-text")}
         </button>
-        <button type="button" className="link-btn" onClick={onEdit}>Edit</button>
-        <button type="button" className="link-btn" onClick={onDelete}>Delete</button>
+        <button type="button" className="link-btn" onClick={onEdit}>{t("Edit")}</button>
+        <button type="button" className="link-btn" onClick={onDelete}>{t("Delete")}</button>
         {onMove && (
           <span className="order-btns">
-            <button type="button" className="link-btn" aria-label="Move up" title="Move up (numbered styles list sources in the order you cite them)" disabled={!canUp} onClick={() => onMove(-1)}>↑</button>
-            <button type="button" className="link-btn" aria-label="Move down" title="Move down" disabled={!canDown} onClick={() => onMove(1)}>↓</button>
+            <button type="button" className="link-btn" aria-label={t("Move up")} title={t("Move up (numbered styles list sources in the order you cite them)")} disabled={!canUp} onClick={() => onMove(-1)}>↑</button>
+            <button type="button" className="link-btn" aria-label={t("Move down")} title={t("Move down")} disabled={!canDown} onClick={() => onMove(1)}>↓</button>
           </span>
         )}
         <span className="spacer" />
         {warnings.length > 0 && (
-          <button type="button" className="link-btn warn" onClick={onEdit} title={warnings.map((w) => w.message).join("\n")}>
-            {warnings.length === 1 ? warnings[0].message : `${warnings.length} things to check`}
+          <button type="button" className="link-btn warn" onClick={onEdit} title={warnings.map((w) => t(w.message)).join("\n")}>
+            {warnings.length === 1 ? t(warnings[0].message) : t("{n} things to check", { n: warnings.length })}
           </button>
         )}
       </div>
@@ -83,27 +85,27 @@ export default function Entry({ id, html, engine, warnings, fresh, open, onToggl
         <div className="intext">
           {cites?.main && (
             <div className="intext-row">
-              <span className="k">{note ? "Footnote" : "Parenthetical"}</span>
+              <span className="k">{note ? t("Footnote") : t("Parenthetical")}</span>
               <span className="v" dangerouslySetInnerHTML={{ __html: cites.main.html }} />
-              <button type="button" className="link-btn" onClick={() => onCopyIntext(cites.main.html, cites.main.text)}>Copy</button>
+              <button type="button" className="link-btn" onClick={() => onCopyIntext(cites.main.html, cites.main.text)}>{t("Copy")}</button>
             </div>
           )}
           {cites?.narrative && cites.narrative.text && cites.narrative.text !== cites.main.text && (
             <div className="intext-row">
-              <span className="k">Narrative</span>
+              <span className="k">{t("Narrative")}</span>
               <span className="v" dangerouslySetInnerHTML={{ __html: cites.narrative.html }} />
-              <button type="button" className="link-btn" onClick={() => onCopyIntext(cites.narrative!.html, cites.narrative!.text)}>Copy</button>
+              <button type="button" className="link-btn" onClick={() => onCopyIntext(cites.narrative!.html, cites.narrative!.text)}>{t("Copy")}</button>
             </div>
           )}
           <div className="intext-row">
             <span className="k">
-              <select aria-label="Locator type" value={label} onChange={(e) => setLabel(e.target.value)} style={{ border: 0, background: "none", color: "var(--faint)", padding: 0 }}>
+              <select aria-label={t("Locator type")} value={label} onChange={(e) => setLabel(e.target.value)} style={{ border: 0, background: "none", color: "var(--faint)", padding: 0 }}>
                 {LOCATOR_LABELS.map(([v, l]) => (
-                  <option key={v} value={v}>{l}</option>
+                  <option key={v} value={v}>{t(l)}</option>
                 ))}
               </select>
             </span>
-            <input aria-label="Locator" placeholder="e.g. 12 or 12-15" value={locator} onChange={(e) => setLocator(e.target.value)} />
+            <input aria-label={t("Locator")} placeholder={t("e.g. 12 or 12-15")} value={locator} onChange={(e) => setLocator(e.target.value)} />
           </div>
         </div>
       )}

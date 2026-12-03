@@ -1,6 +1,8 @@
 "use client";
+import { useT } from "@/lib/i18n";
 
 export default function ThemeToggle() {
+  const t = useT();
   function toggle() {
     const root = document.documentElement;
     const dark =
@@ -15,8 +17,8 @@ export default function ThemeToggle() {
 
   return (
     <button type="button" className="theme" onClick={toggle}>
-      <span className="theme-dark">Dark</span>
-      <span className="theme-light">Light</span>
+      <span className="theme-dark">{t("Dark")}</span>
+      <span className="theme-light">{t("Light")}</span>
     </button>
   );
 }

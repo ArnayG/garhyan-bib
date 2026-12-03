@@ -62,9 +62,38 @@ export function getLang(): Lang {
   return current;
 }
 
+type Pattern = { re: RegExp; names: string[]; to: string };
+const PATTERNS: Partial<Record<"es" | "pt", Pattern[]>> = {};
+const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Messages made elsewhere with the values already filled in (e.g. server
+ * errors) are matched against keys that have {placeholders}, and the values
+ * are carried over into the translation.
+ */
+function byPattern(lang: "es" | "pt", text: string): string | undefined {
+  const list = (PATTERNS[lang] ??= Object.entries(DICT[lang])
+    .filter(([en]) => /\{\w+\}/.test(en))
+    .map(([en, to]) => {
+      const names: string[] = [];
+      const src = en.split(/(\{\w+\})/).map((part) => {
+        const m = part.match(/^\{(\w+)\}$/);
+        if (!m) return esc(part);
+        names.push(m[1]);
+        return "([\\s\\S]+?)";
+      }).join("");
+      return { re: new RegExp(`^${src}$`), names, to };
+    }));
+  for (const p of list) {
+    const m = text.match(p.re);
+    if (m) return p.names.reduce((out, name, i) => out.split(`{${name}}`).join(m[i + 1]), p.to);
+  }
+  return undefined;
+}
+
 /** Translates English text into the chosen language and fills {placeholders}. */
 export function translate(lang: Lang, en: string, vars?: Record<string, string | number>): string {
-  let s = lang === "en" ? en : (DICT[lang][en] ?? en);
+  let s = lang === "en" ? en : (DICT[lang][en] ?? (vars ? undefined : byPattern(lang, en)) ?? en);
   if (vars) for (const [k, v] of Object.entries(vars)) s = s.split(`{${k}}`).join(String(v));
   return s;
 }

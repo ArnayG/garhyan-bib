@@ -5,6 +5,7 @@
  * ZXing, only once the dialog opens. Video never leaves the device.
  */
 import { useEffect, useRef, useState } from "react";
+import { useT } from "@/lib/i18n";
 
 type Detector = { detect: (v: HTMLVideoElement) => Promise<{ rawValue: string }[]> };
 
@@ -21,8 +22,9 @@ export function canScan(): boolean {
 }
 
 export default function ScanDialog({ onIsbn, onClose }: { onIsbn: (isbn: string) => void; onClose: () => void }) {
+  const t = useT();
   const video = useRef<HTMLVideoElement>(null);
-  const [msg, setMsg] = useState("Starting the camera…");
+  const [msg, setMsg] = useState<"start" | "point" | "blocked" | "failed">("start");
   const [error, setError] = useState(false);
 
   useEffect(() => {
@@ -44,7 +46,7 @@ export default function ScanDialog({ onIsbn, onClose }: { onIsbn: (isbn: string)
         const v = video.current!;
         v.srcObject = stream;
         await v.play();
-        setMsg("Point the camera at the barcode on the back of the book.");
+        setMsg("point");
         const Native = (globalThis as { BarcodeDetector?: new (o: { formats: string[] }) => Detector }).BarcodeDetector;
         if (Native) {
           const det = new Native({ formats: ["ean_13"] });
@@ -71,14 +73,14 @@ export default function ScanDialog({ onIsbn, onClose }: { onIsbn: (isbn: string)
       } catch (e) {
         setError(true);
         const name = (e as { name?: string })?.name;
-        setMsg(name === "NotAllowedError" ? "Camera access was blocked. Allow it in your browser settings, or type the ISBN instead." : "Couldn't start the camera. Type the ISBN instead.");
+        setMsg(name === "NotAllowedError" ? "blocked" : "failed");
       }
     })();
     return () => {
       stopped = true;
       clearTimeout(timer);
       stopZxing?.();
-      stream?.getTracks().forEach((t) => t.stop());
+      stream?.getTracks().forEach((tr) => tr.stop());
     };
   }, [onIsbn]);
 
@@ -88,19 +90,26 @@ export default function ScanDialog({ onIsbn, onClose }: { onIsbn: (isbn: string)
     return () => window.removeEventListener("keydown", k);
   }, [onClose]);
 
+  const text = {
+    start: t("Starting the camera…"),
+    point: t("Point the camera at the barcode on the back of the book."),
+    blocked: t("Camera access was blocked. Allow it in your browser settings, or type the ISBN instead."),
+    failed: t("Couldn't start the camera. Type the ISBN instead."),
+  }[msg];
+
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="dialog narrow" role="dialog" aria-modal="true" aria-labelledby="scan-title">
         <div className="dialog-head">
-          <h2 id="scan-title">Scan a book</h2>
-          <button type="button" className="close" aria-label="Close" onClick={onClose}>×</button>
+          <h2 id="scan-title">{t("Scan a book")}</h2>
+          <button type="button" className="close" aria-label={t("Close")} onClick={onClose}>×</button>
         </div>
         <div className="dialog-body">
           <div className="scan-view">
-            <video ref={video} muted playsInline aria-label="Camera preview" />
+            <video ref={video} muted playsInline aria-label={t("Camera preview")} />
             {!error && <span className="scan-line" aria-hidden />}
           </div>
-          <p className={`scan-msg${error ? " error" : ""}`} role="status">{msg}</p>
+          <p className={`scan-msg${error ? " error" : ""}`} role="status">{text}</p>
         </div>
       </div>
     </div>

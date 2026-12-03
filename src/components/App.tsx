@@ -23,6 +23,7 @@ import { formatName } from "@/lib/text/names";
 import { allFolders, folderTree, type FolderNode } from "@/lib/folders";
 import { backupJson, linkToProject, parseBackup, projectToLink, type Transferred } from "@/lib/transfer";
 import type { CslItem, IdentifierKind, LookupResponse, Source } from "@/lib/types";
+import { translate, useLang } from "@/lib/i18n";
 import { useAccount } from "@/lib/useAccount";
 import { useEngine } from "@/lib/useEngine";
 
@@ -35,15 +36,15 @@ type Toast = { msg: string; undo?: () => void } | null;
 type Results = { query: string; items: CslItem[]; providers: string[] } | null;
 
 /** True on phone-width screens (for shorter placeholder text). */
-function useNarrow(): boolean {
+function useNarrow(query = "(max-width: 560px)"): boolean {
   const [narrow, setNarrow] = useState(false);
   useEffect(() => {
-    const mq = window.matchMedia("(max-width: 560px)");
+    const mq = window.matchMedia(query);
     const on = () => setNarrow(mq.matches);
     on();
     mq.addEventListener("change", on);
     return () => mq.removeEventListener("change", on);
-  }, []);
+  }, [query]);
   return narrow;
 }
 
@@ -85,7 +86,12 @@ function safeName(s: string) {
 }
 
 export default function App() {
+  const lang = useLang();
+  // Same as useT(), but stable per language so it can sit in hook dependency lists.
+  const t = useCallback((en: string, vars?: Record<string, string | number>) => translate(lang, en, vars), [lang]);
   const lib = useLibrary();
+  /** The starter project's built-in name shows in the chosen language; names people type are left alone. */
+  const pname = (name: string) => (name === "My bibliography" ? t("My bibliography") : name);
   const account = useAccount(lib);
   const [accountOpen, setAccountOpen] = useState(false);
   const [preview, setPreview] = useState(false);
@@ -117,6 +123,8 @@ export default function App() {
   const [mode, setMode] = useState<CiteMode>("auto");
   const modeInfo = MODES.find((m) => m.mode === mode) ?? MODES[0];
   const narrow = useNarrow();
+  // The smallest phones get the shortest placeholder so it fits on one line.
+  const tiny = useNarrow("(max-width: 380px)");
   const [picker, setPicker] = useState(false);
   const [importing, setImporting] = useState(false);
   const [scanning, setScanning] = useState(false);
@@ -175,21 +183,21 @@ export default function App() {
     const err = q.get("auth_error");
     if (!err && !q.has("signed_in")) return;
     const why: Record<string, string> = {
-      cancelled: "Google sign-in was cancelled.",
-      expired: "That sign-in link expired. Try again.",
-      state: "Sign-in didn't finish in this browser. Try again.",
-      busy: "Too many sign-in attempts. Wait a few minutes.",
-      unavailable: "Google sign-in isn't available right now.",
+      cancelled: t("Google sign-in was cancelled."),
+      expired: t("That sign-in link expired. Try again."),
+      state: t("Sign-in didn't finish in this browser. Try again."),
+      busy: t("Too many sign-in attempts. Wait a few minutes."),
+      unavailable: t("Google sign-in isn't available right now."),
     };
-    const t = setTimeout(() => {
-      showToast(err ? why[err] ?? "Google sign-in failed. Try again." : "Signed in with Google. Your projects are synced.");
+    const timer = setTimeout(() => {
+      showToast(err ? why[err] ?? t("Google sign-in failed. Try again.") : t("Signed in with Google. Your projects are synced."));
       q.delete("auth_error");
       q.delete("signed_in");
       const rest = q.toString();
       history.replaceState(null, "", location.pathname + (rest ? `?${rest}` : "") + location.hash);
     }, 0);
-    return () => clearTimeout(t);
-  }, [showToast]);
+    return () => clearTimeout(timer);
+  }, [showToast, t]);
 
   // Drop PDFs or reference files anywhere on the page.
   const filesRef = useRef<(f: File[]) => void>(() => {});
@@ -233,21 +241,21 @@ export default function App() {
   const undoRef = useRef(() => {});
   const redoRef = useRef(() => {});
   useEffect(() => {
-    undoRef.current = () => { if (lib.canUndo) { lib.undo(); showToast("Undone."); } };
-    redoRef.current = () => { if (lib.canRedo) { lib.redo(); showToast("Redone."); } };
+    undoRef.current = () => { if (lib.canUndo) { lib.undo(); showToast(t("Undone.")); } };
+    redoRef.current = () => { if (lib.canRedo) { lib.redo(); showToast(t("Redone.")); } };
   });
 
   // "/" focuses the add bar, like most search boxes.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement;
-      if (e.key === "/" && !/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) && !t.isContentEditable) {
+      const el = e.target as HTMLElement;
+      if (e.key === "/" && !/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) && !el.isContentEditable) {
         e.preventDefault();
         inputRef.current?.focus();
       }
       if (e.key === "Escape") setMenu(null);
       // Ctrl/Cmd+Z undoes the last change to the library; text fields keep their own undo.
-      const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable;
+      const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable;
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !typing && !document.querySelector(".overlay")) {
         const k = e.key.toLowerCase();
         if (k === "z" && !e.shiftKey) { e.preventDefault(); undoRef.current(); }
@@ -277,7 +285,7 @@ export default function App() {
     (item: CslItem, origin: Source["origin"]) => {
       const dup = findDuplicate(item, items);
       if (dup) {
-        showToast("That source is already in this bibliography.");
+        showToast(t("That source is already in this bibliography."));
         highlight(dup);
         return null;
       }
@@ -285,7 +293,7 @@ export default function App() {
       highlight(id);
       return id;
     },
-    [items, lib, showToast, highlight],
+    [items, lib, showToast, highlight, t],
   );
 
   async function runBatch(lines: string[]) {
@@ -294,13 +302,13 @@ export default function App() {
     const queue = lines.slice();
     const found: CslItem[] = [];
     let done = 0;
-    setProgress(`Looking up 0 of ${lines.length}…`);
+    setProgress(t("Looking up {done} of {total}…", { done: 0, total: lines.length }));
     const worker = async () => {
       while (queue.length) {
         const line = queue.shift()!;
         const res = await lookup(line);
         done++;
-        setProgress(`Looking up ${done} of ${lines.length}…`);
+        setProgress(t("Looking up {done} of {total}…", { done, total: lines.length }));
         if (res.items?.length && res.kind !== "search") found.push(res.items[0]);
         else if (res.items?.length && res.kind === "search") found.push(res.items[0]);
         else failed.push(line);
@@ -319,10 +327,10 @@ export default function App() {
 
   function openType(key: string) {
     const q = query.trim();
-    const t = TYPES.find((x) => x.key === key);
+    const ty = TYPES.find((x) => x.key === key);
     // Carry a typed title (not a link or ID) into the form.
     const title = q && !q.includes("\n") && detectIdentifier(q).kind === "search" ? q : undefined;
-    const item: CslItem = key === PREFORMATTED_KEY ? { id: uid(), type: "document", _preformatted: q } : { id: uid(), type: t?.type ?? "webpage", ...(title ? { title } : {}) };
+    const item: CslItem = key === PREFORMATTED_KEY ? { id: uid(), type: "document", _preformatted: q } : { id: uid(), type: ty?.type ?? "webpage", ...(title ? { title } : {}) };
     setResults(null);
     setEditing({ item, isNew: true, initialKey: key });
   }
@@ -343,9 +351,9 @@ export default function App() {
     try {
       const c = engine.citation(ids, engine.info.class === "note" ? "note" : "parenthetical");
       const ok = await copyRich(c.html, c.text);
-      showToast(ok ? `Copied ${c.text}` : "Couldn't copy.");
+      showToast(ok ? t("Copied {text}", { text: c.text }) : t("Couldn't copy."));
     } catch {
-      showToast("Couldn't make that citation.");
+      showToast(t("Couldn't make that citation."));
     }
   }
 
@@ -369,7 +377,7 @@ export default function App() {
               setIntext(null);
             }}
           >
-            {p.emoji && <span className="p-emoji" aria-hidden>{p.emoji}</span>}{p.name} <span style={{ color: "var(--faint)" }}>· {p.sources.length}</span>
+            {p.emoji && <span className="p-emoji" aria-hidden>{p.emoji}</span>}{pname(p.name)} <span style={{ color: "var(--faint)" }}>· {p.sources.length}</span>
           </button>
         ))}
         {node.folders.map((f) => {
@@ -383,7 +391,7 @@ export default function App() {
                   <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>
                   <span className="fname">{f.name}</span> <span style={{ color: "var(--faint)" }}>· {f.count}</span>
                 </button>
-                <button type="button" className="folder-rename" aria-label={`Rename folder ${f.path}`} title="Rename folder" onClick={() => { setFolderEdit({ kind: "folder", path: f.path }); setMenu(null); }}>
+                <button type="button" className="folder-rename" aria-label={t("Rename folder {path}", { path: f.path })} title={t("Rename folder")} onClick={() => { setFolderEdit({ kind: "folder", path: f.path }); setMenu(null); }}>
                   <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden><path d="M4 20h4L19 9l-4-4L4 16z" /></svg>
                 </button>
               </div>
@@ -405,7 +413,7 @@ export default function App() {
       const ids = lib.addItems(lines.map((line) => ({ id: uid(), type: "document", _preformatted: line }) as CslItem), "manual");
       setQuery("");
       if (ids.length) highlight(ids[ids.length - 1]);
-      setNotice({ text: `Added ${ids.length} pre-formatted citation${ids.length === 1 ? "" : "s"}. They're kept exactly as typed.` });
+      setNotice({ text: ids.length === 1 ? t("Added 1 pre-formatted citation. They're kept exactly as typed.") : t("Added {n} pre-formatted citations. They're kept exactly as typed.", { n: ids.length }) });
       return;
     }
     setBusy(true);
@@ -415,18 +423,18 @@ export default function App() {
         setQuery("");
         setNotice(
           failed.length
-            ? { text: `Added ${added}. Couldn't find ${failed.length}: ${failed.slice(0, 3).join(", ")}${failed.length > 3 ? "…" : ""}`, error: true }
-            : { text: `Added ${added} source${added === 1 ? "" : "s"}.` },
+            ? { text: t("Added {added}. Couldn't find {failed}: {list}", { added, failed: failed.length, list: failed.slice(0, 3).join(", ") + (failed.length > 3 ? "…" : "") }), error: true }
+            : { text: added === 1 ? t("Added 1 source.") : t("Added {n} sources.", { n: added }) },
         );
         return;
       }
       const res = await lookup(q);
       if (res.error && !res.items?.length) {
-        setNotice({ text: res.error, error: true });
+        setNotice({ text: t(res.error), error: true });
         return;
       }
       if (res.kind === "search") {
-        if (!res.items.length) setNotice({ text: "Nothing found. Try the exact title, or a link, DOI or ISBN." });
+        if (!res.items.length) setNotice({ text: t("Nothing found. Try the exact title, or a link, DOI or ISBN.") });
         else {
           // On the Book or Journal tab, show that kind of source first.
           const prefer = modeInfo.prefer;
@@ -436,13 +444,13 @@ export default function App() {
         return;
       }
       if (!res.items.length) {
-        setNotice({ text: res.warnings?.[0] ?? "Couldn't find that. You can enter it by hand.", error: true });
+        setNotice({ text: res.warnings?.[0] ? t(res.warnings[0]) : t("Couldn't find that. You can enter it by hand."), error: true });
         return;
       }
       const id = addOne(res.items[0], res.kind);
       if (id) {
         setQuery("");
-        if (res.warnings?.length) setNotice({ text: res.warnings.join(" ") });
+        if (res.warnings?.length) setNotice({ text: res.warnings.map((w) => t(w)).join(" ") });
       }
     } finally {
       setBusy(false);
@@ -455,7 +463,7 @@ export default function App() {
     const pdfs = files.filter((f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name));
     const others = files.filter((f) => !pdfs.includes(f));
     for (const f of others) {
-      if (f.size > 5_000_000) { setNotice({ text: `${f.name} is too big to import.`, error: true }); continue; }
+      if (f.size > 5_000_000) { setNotice({ text: t("{name} is too big to import.", { name: f.name }), error: true }); continue; }
       const err = await doImport(await f.text());
       if (err) setNotice({ text: `${f.name}: ${err}`, error: true });
     }
@@ -464,7 +472,7 @@ export default function App() {
     setBusy(true);
     setNotice(null);
     setResults(null);
-    setProgress(pdfs.length > 1 ? `Reading ${pdfs.length} PDFs…` : "Reading the PDF…");
+    setProgress(pdfs.length > 1 ? t("Reading {n} PDFs…", { n: pdfs.length }) : t("Reading the PDF…"));
     const { readPdf } = await import("@/lib/pdf");
     const found: { name: string; q: string | null; title?: string }[] = [];
     for (const f of pdfs) {
@@ -484,9 +492,9 @@ export default function App() {
       if (one.q || one.title) {
         setQuery(one.q ?? one.title!);
         await submit(one.q ?? one.title!);
-        if (!one.q) setNotice({ text: `No DOI in ${one.name}, so we searched its title. Pick the right match.` });
+        if (!one.q) setNotice({ text: t("No DOI in {name}, so we searched its title. Pick the right match.", { name: one.name }) });
       } else {
-        setNotice({ text: `Couldn't find a DOI or title in ${one.name}. Enter it by hand instead.`, error: true });
+        setNotice({ text: t("Couldn't find a DOI or title in {name}. Enter it by hand instead.", { name: one.name }), error: true });
         openType("article-journal");
       }
       return;
@@ -496,7 +504,8 @@ export default function App() {
     setBusy(true);
     try {
       const { added, failed } = await runBatch(lines);
-      setNotice({ text: `Added ${added} of ${pdfs.length} PDFs.${failed.length + missing.length ? ` Couldn't identify: ${[...missing, ...failed].slice(0, 3).join(", ")}.` : ""}`, error: !!(failed.length + missing.length) });
+      const unknown = [...missing, ...failed];
+      setNotice({ text: t("Added {added} of {n} PDFs.", { added, n: pdfs.length }) + (unknown.length ? " " + t("Couldn't identify: {list}.", { list: unknown.slice(0, 3).join(", ") }) : ""), error: !!unknown.length });
     } finally {
       setBusy(false);
     }
@@ -506,7 +515,7 @@ export default function App() {
     const backup = parseBackup(text);
     if (backup) {
       restoreBackup(backup);
-      showToast(`Restored ${backup.length} project${backup.length === 1 ? "" : "s"}.`);
+      showToast(backup.length === 1 ? t("Restored 1 project.") : t("Restored {n} projects.", { n: backup.length }));
       setImporting(false);
       return null;
     }
@@ -522,12 +531,17 @@ export default function App() {
     if (res.identifiers.length) {
       const b = await runBatch(res.identifiers);
       added += b.added;
-      if (b.failed.length) res.errors.push(`Couldn't find ${b.failed.length} of the links or IDs.`);
+      if (b.failed.length) res.errors.push(t("Couldn't find {n} of the links or IDs.", { n: b.failed.length }));
     }
-    if (!added && !res.errors.length) return "Nothing to import was found in that text.";
-    if (!added) return res.errors.slice(0, 3).join(" ");
+    if (!added && !res.errors.length) return t("Nothing to import was found in that text.");
+    if (!added) return res.errors.slice(0, 3).map((e) => t(e)).join(" ");
     setImporting(false);
-    showToast(`Imported ${added} source${added === 1 ? "" : "s"}${res.errors.length ? ` (${res.errors.length} skipped)` : ""}.`);
+    const skipped = res.errors.length;
+    showToast(
+      skipped
+        ? added === 1 ? t("Imported 1 source ({skipped} skipped).", { skipped }) : t("Imported {n} sources ({skipped} skipped).", { n: added, skipped })
+        : added === 1 ? t("Imported 1 source.") : t("Imported {n} sources.", { n: added }),
+    );
     return null;
   }
 
@@ -559,7 +573,7 @@ export default function App() {
     if (!exportBib || !exportBib.entries.length) return false;
     const { bibliographyClipboardHtml, bibliographyPlainText } = await import("@/lib/formats/export");
     const ok = await copyRich(bibliographyClipboardHtml(exportBib, { includeTitle: true }), bibliographyPlainText(exportBib));
-    showToast(ok ? "Copied. Paste it into your document." : "Couldn't copy. Try a download instead.");
+    showToast(ok ? t("Copied. Paste it into your document.") : t("Couldn't copy. Try a download instead."));
     return ok;
   }
 
@@ -604,7 +618,7 @@ export default function App() {
           break;
       }
     } catch {
-      showToast("Export failed. Try another format.");
+      showToast(t("Export failed. Try another format."));
     }
   }
 
@@ -613,7 +627,7 @@ export default function App() {
     const removed = project.sources.filter((s) => ids.includes(s.id));
     lib.removeItems(ids);
     if (intext && ids.includes(intext)) setIntext(null);
-    showToast(ids.length === 1 ? "Source deleted." : `${ids.length} sources deleted.`, () => lib.restoreItems(removed));
+    showToast(ids.length === 1 ? t("Source deleted.") : t("{n} sources deleted.", { n: ids.length }), () => lib.restoreItems(removed));
   }
 
   if (!lib.ready || !project) {
@@ -644,7 +658,7 @@ export default function App() {
     lib.transferItems(ids, targetId ?? { newName: name });
     setMenu(null);
     setSel({ pid: project.id, ids: [] });
-    showToast(`Moved ${ids.length} source${ids.length === 1 ? "" : "s"} to ${name}.`);
+    showToast(ids.length === 1 ? t("Moved 1 source to {name}.", { name }) : t("Moved {n} sources to {name}.", { n: ids.length, name }));
   }
   const shownIds = new Set(entries.map((e) => e.id));
   const omitted = rendered ? project.sources.filter((s) => !shownIds.has(s.id)) : [];
@@ -656,24 +670,24 @@ export default function App() {
         <span className="spacer" />
         {account.configured && (
           <button type="button" className="link-btn" onClick={() => setAccountOpen(true)}>
-            {account.username ? account.username : "Sign in"}
+            {account.username ? account.username : t("Sign in")}
           </button>
         )}
         <div className="menu-wrap">
           <button type="button" className="picker" aria-haspopup="menu" aria-expanded={menu === "project"} onClick={() => setMenu(menu === "project" ? null : "project")}>
-            <span className="value">{project.emoji && <span className="p-emoji" aria-hidden>{project.emoji}</span>}{project.name}</span>
+            <span className="value">{project.emoji && <span className="p-emoji" aria-hidden>{project.emoji}</span>}{pname(project.name)}</span>
             <span className="caret">▼</span>
           </button>
           {menu === "project" && (
             <div className="menu projects-menu" role="menu">
-              <div className="menu-label">Projects</div>
+              <div className="menu-label">{t("Projects")}</div>
               {renderFolder(folderTree(lib.projects), 0)}
               <hr />
-              <button type="button" role="menuitem" onClick={() => { lib.createProject(`Bibliography ${lib.projects.length + 1}`); setMenu(null); setResults(null); }}>New project</button>
-              <button type="button" role="menuitem" onClick={() => { setRenaming(true); setMenu(null); }}>Rename</button>
-              <button type="button" role="menuitem" onClick={() => { lib.duplicateProject(); setMenu(null); }}>Duplicate</button>
-              <button type="button" role="menuitem" onClick={() => { setEmojiOpen(true); setMenu(null); }}>{project.emoji ? "Change emoji" : "Add an emoji"}</button>
-              <button type="button" role="menuitem" onClick={() => { setFolderEdit({ kind: "project" }); setMenu(null); }}>{project.folder ? "Move to another folder" : "Put in a folder"}</button>
+              <button type="button" role="menuitem" onClick={() => { lib.createProject(t("Bibliography {n}", { n: lib.projects.length + 1 })); setMenu(null); setResults(null); }}>{t("New project")}</button>
+              <button type="button" role="menuitem" onClick={() => { setRenaming(true); setMenu(null); }}>{t("Rename")}</button>
+              <button type="button" role="menuitem" onClick={() => { lib.duplicateProject(); setMenu(null); }}>{t("Duplicate")}</button>
+              <button type="button" role="menuitem" onClick={() => { setEmojiOpen(true); setMenu(null); }}>{project.emoji ? t("Change emoji") : t("Add an emoji")}</button>
+              <button type="button" role="menuitem" onClick={() => { setFolderEdit({ kind: "project" }); setMenu(null); }}>{project.folder ? t("Move to another folder") : t("Put in a folder")}</button>
               <button
                 type="button"
                 role="menuitem"
@@ -681,13 +695,13 @@ export default function App() {
                   setMenu(null);
                   const link = await projectToLink(project);
                   const ok = await copyText(link);
-                  showToast(ok ? "Link copied. Open it on another device to add this project there." : "Couldn't copy the link.");
+                  showToast(ok ? t("Link copied. Open it on another device to add this project there.") : t("Couldn't copy the link."));
                 }}
               >
-                Copy link to move or share
+                {t("Copy link to move or share")}
               </button>
               <button type="button" role="menuitem" onClick={() => { setMenu(null); download(backupJson(lib.projects), "bib-backup.json", "application/json"); }}>
-                Back up all projects
+                {t("Back up all projects")}
               </button>
               <hr />
               <button
@@ -697,10 +711,10 @@ export default function App() {
                   setMenu(null);
                   const p = project;
                   lib.deleteProject(p.id);
-                  showToast(`Deleted “${p.name}”.`, () => restoreBackup([p]));
+                  showToast(t("Deleted “{name}”.", { name: p.name }), () => restoreBackup([p]));
                 }}
               >
-                Delete project
+                {t("Delete project")}
               </button>
             </div>
           )}
@@ -720,8 +734,8 @@ export default function App() {
             <input
               name="name"
               autoFocus
-              defaultValue={project.name}
-              aria-label="Project name"
+              defaultValue={pname(project.name)}
+              aria-label={t("Project name")}
               onBlur={(e) => {
                 const v = e.target.value.trim();
                 if (v) lib.renameProject(v);
@@ -733,24 +747,24 @@ export default function App() {
           </form>
         ) : (
           <div className="title-row">
-            <h1 onDoubleClick={() => setRenaming(true)} title="Double-click to rename">
+            <h1 onDoubleClick={() => setRenaming(true)} title={t("Double-click to rename")}>
               {project.emoji && (
-                <button type="button" className="title-emoji" aria-label="Change emoji" title="Change emoji" onClick={() => setEmojiOpen(true)}>{project.emoji}</button>
+                <button type="button" className="title-emoji" aria-label={t("Change emoji")} title={t("Change emoji")} onClick={() => setEmojiOpen(true)}>{project.emoji}</button>
               )}
-              {project.name}
+              {pname(project.name)}
             </h1>
             <button type="button" className="rename-hint" onClick={() => setRenaming(true)}>
               <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4" /></svg>
-              <span className="hint-mouse">double-click to rename</span>
-              <span className="hint-touch">rename</span>
+              <span className="hint-mouse">{t("double-click to rename")}</span>
+              <span className="hint-touch">{t("rename")}</span>
             </button>
           </div>
         )}
 
         <div className="controls">
-          <button type="button" className="picker" onClick={() => setPicker(true)} aria-label={`Citation style: ${styleLabel}. Change style`}>
-            <span className="label">Style</span>
-            <span className="value">{loading && !engine ? "Loading…" : styleLabel}</span>
+          <button type="button" className="picker" onClick={() => setPicker(true)} aria-label={t("Citation style: {style}. Change style", { style: styleLabel })}>
+            <span className="label">{t("Style")}</span>
+            <span className="value">{loading && !engine ? t("Loading…") : styleLabel}</span>
             <span className="caret">▼</span>
           </button>
         </div>
@@ -773,13 +787,13 @@ export default function App() {
               submit();
             }}
           >
-            <label htmlFor="q" className="sr-only">Add a source</label>
+            <label htmlFor="q" className="sr-only">{t("Add a source")}</label>
             <textarea
               id="q"
               ref={inputRef}
               rows={1}
               value={query}
-              placeholder={narrow ? modeInfo.short : modeInfo.placeholder}
+              placeholder={t(tiny ? modeInfo.tiny : narrow ? modeInfo.short : modeInfo.placeholder)}
               onChange={(e) => {
                 setQuery(e.target.value);
                 e.target.style.height = "auto";
@@ -798,16 +812,16 @@ export default function App() {
               <button
                 type="button"
                 className="icon-btn paste-btn"
-                aria-label="Paste from clipboard and cite"
-                title="Paste and cite"
+                aria-label={t("Paste from clipboard and cite")}
+                title={t("Paste and cite")}
                 onClick={async () => {
                   try {
-                    const t = (await navigator.clipboard.readText()).trim();
-                    if (!t) return showToast("The clipboard is empty.");
-                    setQuery(t);
-                    await submit(t);
+                    const clip = (await navigator.clipboard.readText()).trim();
+                    if (!clip) return showToast(t("The clipboard is empty."));
+                    setQuery(clip);
+                    await submit(clip);
                   } catch {
-                    showToast("Allow clipboard access, or paste with Ctrl+V / ⌘V.");
+                    showToast(t("Allow clipboard access, or paste with Ctrl+V / ⌘V."));
                   }
                 }}
               >
@@ -815,30 +829,30 @@ export default function App() {
               </button>
             )}
             <button type="submit" className="btn primary" disabled={busy || !query.trim()}>
-              {busy ? <span className="spin" aria-label="Looking up" /> : "Cite"}
+              {busy ? <span className="spin" aria-label={t("Looking up")} /> : t("Cite")}
             </button>
           </form>
           <div className="add-meta">
             {progress ? (
               <span>{progress}</span>
             ) : mode === "preformatted" ? (
-              <span>{lineCount > 1 ? `${lineCount} citations, kept exactly as typed` : "Kept exactly as typed. Italics can be added in Edit"}</span>
+              <span>{lineCount > 1 ? t("{n} citations, kept exactly as typed", { n: lineCount }) : t("Kept exactly as typed. Italics can be added in Edit")}</span>
             ) : lineCount > 1 ? (
-              <span className="detected">{lineCount} lines: each will be looked up</span>
+              <span className="detected">{t("{n} lines: each will be looked up", { n: lineCount })}</span>
             ) : detected ? (
-              <span className="detected">{KIND_LABEL[detected.kind]}{detected.kind !== "search" ? " detected" : ""}</span>
+              <span className="detected">{detected.kind !== "search" ? t("{kind} detected", { kind: t(KIND_LABEL[detected.kind]) }) : t(KIND_LABEL[detected.kind])}</span>
             ) : (
-              <span className="kbd-hint">Shift+Enter for several at once</span>
+              <span className="kbd-hint">{t("Shift+Enter for several at once")}</span>
             )}
             <span className="spacer" />
-            <button type="button" className="link-btn" onClick={() => openType(modeInfo.manualKey)} aria-label="Enter manually">
-              {narrow ? "Manual" : "Enter manually"}
+            <button type="button" className="link-btn" onClick={() => openType(modeInfo.manualKey)} aria-label={t("Enter manually")}>
+              {narrow ? t("Manual") : t("Enter manually")}
             </button>
             {scanOk && mode !== "preformatted" && (
-              <button type="button" className="link-btn" onClick={() => setScanning(true)} aria-label="Scan a book's barcode">{narrow ? "Scan" : "Scan book"}</button>
+              <button type="button" className="link-btn" onClick={() => setScanning(true)} aria-label={t("Scan a book's barcode")}>{narrow ? t("Scan") : t("Scan book")}</button>
             )}
-            <button type="button" className="link-btn" onClick={() => fileRef.current?.click()} aria-label="Upload PDF">{narrow ? "PDF" : "Upload PDF"}</button>
-            <button type="button" className="link-btn" onClick={() => setImporting(true)}>Import</button>
+            <button type="button" className="link-btn" onClick={() => fileRef.current?.click()} aria-label={t("Upload PDF")}>{narrow ? "PDF" : t("Upload PDF")}</button>
+            <button type="button" className="link-btn" onClick={() => setImporting(true)}>{t("Import")}</button>
             <input
               ref={fileRef}
               type="file"
@@ -858,8 +872,8 @@ export default function App() {
           {results && (
             <div className="results">
               <div className="results-head">
-                <span>Choose a source</span>
-                <button type="button" className="link-btn" onClick={() => setResults(null)}>Close</button>
+                <span>{t("Choose a source")}</span>
+                <button type="button" className="link-btn" onClick={() => setResults(null)}>{t("Close")}</button>
               </div>
               {results.items.map((it, i) => (
                 <button
@@ -874,9 +888,9 @@ export default function App() {
                     }
                   }}
                 >
-                  <div className="r-title">{it.title ?? "Untitled"}</div>
+                  <div className="r-title">{it.title ?? t("Untitled")}</div>
                   <div className="r-meta">
-                    <span className="r-kind">{typeDefFor(it).label}</span>
+                    <span className="r-kind">{t(typeDefFor(it).label)}</span>
                     {[authorsLine(it), year(it), it["container-title"] ?? it.publisher].filter(Boolean).join(" · ")}
                     {results.providers[i] ? <span style={{ opacity: 0.75 }}> · {results.providers[i]}</span> : null}
                   </div>
@@ -890,7 +904,7 @@ export default function App() {
                   setResults(null);
                 }}
               >
-                <div className="r-meta">Not here? Enter it manually.</div>
+                <div className="r-meta">{t("Not here? Enter it manually.")}</div>
               </button>
             </div>
           )}
@@ -902,8 +916,8 @@ export default function App() {
               <input
                 type="checkbox"
                 className="pick"
-                aria-label={allSelected ? "Clear selection" : "Select all sources"}
-                title={allSelected ? "Clear selection" : "Select all"}
+                aria-label={allSelected ? t("Clear selection") : t("Select all sources")}
+                title={allSelected ? t("Clear selection") : t("Select all")}
                 checked={allSelected}
                 ref={(el) => {
                   if (el) el.indeterminate = selected.size > 0 && !allSelected;
@@ -912,58 +926,58 @@ export default function App() {
               />
             )}
             <h2 id="bib-title">
-              {rendered?.title ?? "Bibliography"}
+              {rendered?.title ?? t("Bibliography")}
               <span className="count">{project.sources.length}</span>
             </h2>
             {(lib.canUndo || lib.canRedo) && (
               <span className="history-btns">
-                <button type="button" className="icon-btn" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!lib.canUndo} onClick={() => undoRef.current()}>
+                <button type="button" className="icon-btn" aria-label={t("Undo")} title={t("Undo (Ctrl+Z)")} disabled={!lib.canUndo} onClick={() => undoRef.current()}>
                   <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg>
                 </button>
-                <button type="button" className="icon-btn" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled={!lib.canRedo} onClick={() => redoRef.current()}>
+                <button type="button" className="icon-btn" aria-label={t("Redo")} title={t("Redo (Ctrl+Shift+Z)")} disabled={!lib.canRedo} onClick={() => redoRef.current()}>
                   <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="m15 14 5-5-5-5" /><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" /></svg>
                 </button>
               </span>
             )}
             {selected.size > 0 ? (
-              <div className="bulk" role="toolbar" aria-label="Selected sources">
-                <span className="n">{selected.size} selected</span>
-                <button type="button" className="btn small" onClick={() => setPreview(true)} disabled={!scoped?.entries.length}>Copy</button>
+              <div className="bulk" role="toolbar" aria-label={t("Selected sources")}>
+                <span className="n">{t("{n} selected", { n: selected.size })}</span>
+                <button type="button" className="btn small" onClick={() => setPreview(true)} disabled={!scoped?.entries.length}>{t("Copy")}</button>
                 {selected.size > 1 && (
-                  <button type="button" className="btn small" title="One in-text citation for all selected sources" onClick={() => void copyCombined()}>
-                    {engine?.info.class === "note" ? "Footnote" : "In-text"}
+                  <button type="button" className="btn small" title={t("One in-text citation for all selected sources")} onClick={() => void copyCombined()}>
+                    {engine?.info.class === "note" ? t("Footnote") : t("In-text")}
                   </button>
                 )}
-                <button type="button" className="btn small primary" onClick={() => setPreview(true)} disabled={!scoped?.entries.length}>Export</button>
+                <button type="button" className="btn small primary" onClick={() => setPreview(true)} disabled={!scoped?.entries.length}>{t("Export")}</button>
                 <div className="menu-wrap">
-                  <button type="button" className="btn small" aria-haspopup="menu" aria-expanded={menu === "move"} onClick={() => setMenu(menu === "move" ? null : "move")}>Move to ▾</button>
+                  <button type="button" className="btn small" aria-haspopup="menu" aria-expanded={menu === "move"} onClick={() => setMenu(menu === "move" ? null : "move")}>{t("Move to")} ▾</button>
                   {menu === "move" && (
                     <div className="menu" role="menu">
-                      <div className="menu-label">Move {selected.size} to</div>
+                      <div className="menu-label">{t("Move {n} to", { n: selected.size })}</div>
                       {lib.projects.filter((p) => p.id !== project.id).map((p) => (
-                        <button key={p.id} type="button" role="menuitem" onClick={() => moveSelected(p.id, p.name)}>{p.folder && <span style={{ color: "var(--faint)" }}>{p.folder} / </span>}{p.name} <span style={{ color: "var(--faint)" }}>· {p.sources.length}</span></button>
+                        <button key={p.id} type="button" role="menuitem" onClick={() => moveSelected(p.id, p.name)}>{p.folder && <span style={{ color: "var(--faint)" }}>{p.folder} / </span>}{pname(p.name)} <span style={{ color: "var(--faint)" }}>· {p.sources.length}</span></button>
                       ))}
-                      <button type="button" role="menuitem" onClick={() => moveSelected(null, `Bibliography ${lib.projects.length + 1}`)}>New project</button>
+                      <button type="button" role="menuitem" onClick={() => moveSelected(null, t("Bibliography {n}", { n: lib.projects.length + 1 }))}>{t("New project")}</button>
                     </div>
                   )}
                 </div>
-                <button type="button" className="btn small" onClick={() => { remove([...selected]); setSel({ pid: project.id, ids: [] }); }}>Delete</button>
-                <button type="button" className="link-btn" onClick={() => setSel({ pid: project.id, ids: [] })}>Clear</button>
+                <button type="button" className="btn small" onClick={() => { remove([...selected]); setSel({ pid: project.id, ids: [] }); }}>{t("Delete")}</button>
+                <button type="button" className="link-btn" onClick={() => setSel({ pid: project.id, ids: [] })}>{t("Clear")}</button>
               </div>
             ) : (
-              <>
-                <button type="button" className="btn small" onClick={() => setPreview(true)} disabled={!entries.length}>Copy all</button>
-                <button type="button" className="btn small primary" onClick={() => setPreview(true)} disabled={!entries.length}>Export</button>
-              </>
+              <span className="head-actions">
+                <button type="button" className="btn small" onClick={() => setPreview(true)} disabled={!entries.length}>{t("Copy all")}</button>
+                <button type="button" className="btn small primary" onClick={() => setPreview(true)} disabled={!entries.length}>{t("Export")}</button>
+              </span>
             )}
           </div>
 
-          {engineError && <div className="notice error">{engineError}</div>}
+          {engineError && <div className="notice error">{t(engineError)}</div>}
 
           {project.sources.length === 0 ? (
             <div className="empty">
-              <p>No sources yet. Paste a link, DOI, ISBN, PubMed or arXiv ID above, or search by title.</p>
-              <p>Everything stays in this browser. Nothing expires, and there&apos;s no account or paywall.</p>
+              <p>{t("No sources yet. Paste a link, DOI, ISBN, PubMed or arXiv ID above, or search by title.")}</p>
+              <p>{t("Everything stays in this browser. Nothing expires, and there's no account or paywall.")}</p>
             </div>
           ) : (
             <ol key={`${project.id}:${project.styleId}`} className={`entries swap${rendered?.format.hangingIndent ? " hanging" : ""}${numeric ? " numeric" : ""}`}>
@@ -990,11 +1004,11 @@ export default function App() {
                     canDown={(position.get(e.id) ?? 0) < project.sources.length - 1}
                     onCopy={async () => {
                       const ok = await copyRich(e.html, e.text);
-                      showToast(ok ? "Citation copied." : "Couldn't copy.");
+                      showToast(ok ? t("Citation copied.") : t("Couldn't copy."));
                     }}
                     onCopyIntext={async (html, text) => {
                       const ok = await copyRich(html, text);
-                      showToast(ok ? "In-text citation copied." : "Couldn't copy.");
+                      showToast(ok ? t("In-text citation copied.") : t("Couldn't copy."));
                     }}
                   />
                 );
@@ -1005,8 +1019,9 @@ export default function App() {
           {omitted.length > 0 && (
             <>
               <p className="omitted-note">
-                {omitted.length === 1 ? "This source isn't" : "These sources aren't"} listed in the bibliography in this style. The style cites
-                {omitted.length === 1 ? " it" : " them"} only in notes or the text:
+                {omitted.length === 1
+                  ? t("This source isn't listed in the bibliography in this style. The style cites it only in notes or the text:")
+                  : t("These sources aren't listed in the bibliography in this style. The style cites them only in notes or the text:")}
               </p>
               <ol className="entries">
                 {omitted.map((src) => {
@@ -1018,7 +1033,7 @@ export default function App() {
                     <Entry
                       key={src.id}
                       id={src.id}
-                      html={html || src.csl.title || "Untitled"}
+                      html={html || src.csl.title || t("Untitled")}
                       engine={engine}
                       warnings={[]}
                       fresh={fresh === src.id}
@@ -1030,11 +1045,11 @@ export default function App() {
                       onSelect={(on, shift) => toggleSelect(src.id, on, shift)}
                       onCopy={async () => {
                         const ok = await copyRich(html, html.replace(/<[^>]+>/g, ""));
-                        showToast(ok ? "Citation copied." : "Couldn't copy.");
+                        showToast(ok ? t("Citation copied.") : t("Couldn't copy."));
                       }}
-                      onCopyIntext={async (h, t) => {
-                        const ok = await copyRich(h, t);
-                        showToast(ok ? "Citation copied." : "Couldn't copy.");
+                      onCopyIntext={async (h, text) => {
+                        const ok = await copyRich(h, text);
+                        showToast(ok ? t("Citation copied.") : t("Couldn't copy."));
                       }}
                     />
                   );
@@ -1046,17 +1061,19 @@ export default function App() {
       </main>
 
       <footer>
-        <span>{account.username ? "Free, no ads. Synced to your account." : "Free, no ads, no account needed. Saved in this browser."}</span>
+        <span>{account.username ? t("Free, no ads. Synced to your account.") : t("Free, no ads, no account needed. Saved in this browser.")}</span>
         <a href="https://arnay.garhyan.com">Made by Arnay Garhyan</a>
-        <LangSwitch />
-        <ThemeToggle />
+        <span className="footer-end">
+          <LangSwitch />
+          <ThemeToggle />
+        </span>
       </footer>
 
       {dragging && (
         <div className="drop-overlay" aria-hidden="true">
           <div>
-            <strong>Drop to cite</strong>
-            <span>PDFs are read on your device for their DOI or title. BibTeX, RIS and CSL-JSON files are imported.</span>
+            <strong>{t("Drop to cite")}</strong>
+            <span>{t("PDFs are read on your device for their DOI or title. BibTeX, RIS and CSL-JSON files are imported.")}</span>
           </div>
         </div>
       )}
@@ -1102,7 +1119,7 @@ export default function App() {
           bib={exportBib!}
           paper={paper}
           onPaper={setPaper}
-          scope={selected.size ? `${selected.size} selected` : undefined}
+          scope={selected.size ? t("{n} selected", { n: selected.size }) : undefined}
           onCopy={copyAll} onExport={exportAs} onClose={() => setPreview(false)} />
       )}
 
@@ -1120,7 +1137,7 @@ export default function App() {
 
       {emojiOpen && project && (
         <EmojiDialog
-          name={project.name}
+          name={pname(project.name)}
           current={project.emoji ?? ""}
           onClose={() => setEmojiOpen(false)}
           onSave={(e) => {
@@ -1132,18 +1149,18 @@ export default function App() {
 
       {folderEdit && project && (
         <FolderDialog
-          title={folderEdit.kind === "project" ? `Folder for “${project.name}”` : `Rename folder “${folderEdit.path}”`}
+          title={folderEdit.kind === "project" ? t("Folder for “{name}”", { name: project.name }) : t("Rename folder “{path}”", { path: folderEdit.path })}
           initial={folderEdit.kind === "project" ? project.folder ?? "" : folderEdit.path}
           folders={allFolders(lib.projects)}
-          clearLabel={folderEdit.kind === "project" ? "No folder" : "Remove folder"}
+          clearLabel={folderEdit.kind === "project" ? t("No folder") : t("Remove folder")}
           onClose={() => setFolderEdit(null)}
           onSave={(f) => {
             if (folderEdit.kind === "project") {
               lib.setFolder(f);
-              showToast(f ? `Moved to ${f}.` : "Taken out of its folder.");
+              showToast(f ? t("Moved to {folder}.", { folder: f }) : t("Taken out of its folder."));
             } else {
               lib.renameFolder(folderEdit.path, f);
-              showToast(f ? `Folder renamed to ${f}.` : "Folder removed. Its projects are kept.");
+              showToast(f ? t("Folder renamed to {folder}.", { folder: f }) : t("Folder removed. Its projects are kept."));
             }
             setFolderEdit(null);
           }}
@@ -1158,16 +1175,18 @@ export default function App() {
         <div className="overlay">
           <div className="dialog narrow" role="dialog" aria-modal="true" aria-labelledby="incoming-title">
             <div className="dialog-head">
-              <h2 id="incoming-title">Add “{incoming.name}”?</h2>
+              <h2 id="incoming-title">{t("Add “{name}”?", { name: incoming.name })}</h2>
             </div>
             <div className="dialog-body">
               <p>
-                This link holds a bibliography with {incoming.items.length} source{incoming.items.length === 1 ? "" : "s"}. It will be added as a new project in this browser.
+                {incoming.items.length === 1
+                  ? t("This link holds a bibliography with 1 source. It will be added as a new project in this browser.")
+                  : t("This link holds a bibliography with {n} sources. It will be added as a new project in this browser.", { n: incoming.items.length })}
               </p>
             </div>
             <div className="dialog-foot">
               <span className="spacer" />
-              <button type="button" className="btn" onClick={() => setIncoming(null)}>No thanks</button>
+              <button type="button" className="btn" onClick={() => setIncoming(null)}>{t("No thanks")}</button>
               <button
                 type="button"
                 className="btn primary"
@@ -1182,10 +1201,10 @@ export default function App() {
                     },
                   ]);
                   setIncoming(null);
-                  showToast("Project added.");
+                  showToast(t("Project added."));
                 }}
               >
-                Add project
+                {t("Add project")}
               </button>
             </div>
           </div>
@@ -1203,7 +1222,7 @@ export default function App() {
                 setToast(null);
               }}
             >
-              Undo
+              {t("Undo")}
             </button>
           )}
         </div>

@@ -4,6 +4,7 @@ import { CiteEngine } from "@/lib/cite/engine";
 import { COMMON_KEYS, PREFORMATTED_KEY, ROLE_LABELS, TYPES, typeDef, typeDefFor, type FieldDef, type TypeDef } from "@/lib/fields";
 import { dateToInput, inputToDate } from "@/lib/text/dates";
 import { itemWarnings } from "@/lib/text/clean";
+import { useT } from "@/lib/i18n";
 import type { CslDate, CslItem, CslName } from "@/lib/types";
 
 type NameRow = { key: number; role: string; org: boolean; given: string; family: string; literal: string; extra: CslName };
@@ -109,6 +110,7 @@ function doiHref(raw: string): string | null {
 }
 
 function OpenLink({ href, label }: { href: string | null; label: string }) {
+  const t = useT();
   const icon = (
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M14 4h6v6" />
@@ -118,7 +120,7 @@ function OpenLink({ href, label }: { href: string | null; label: string }) {
   );
   if (!href) {
     return (
-      <span className="open-link disabled" aria-hidden="true" title="Enter a link to open it">
+      <span className="open-link disabled" aria-hidden="true" title={t("Enter a link to open it")}>
         {icon}
       </span>
     );
@@ -145,9 +147,10 @@ type Props = {
 export default function Editor({ item, isNew, styleId, locale, onSave, onCancel, onDelete, initialKey }: Props) {
   const [draft, setDraft] = useState<CslItem>(() => {
     if (initialKey === PREFORMATTED_KEY) return { ...item, type: "document", _preformatted: item._preformatted ?? "" };
-    const t = initialKey ? TYPES.find((x) => x.key === initialKey) : undefined;
-    return t ? { ...item, type: t.type, ...(t.preset ?? {}) } : item;
+    const ty = initialKey ? TYPES.find((x) => x.key === initialKey) : undefined;
+    return ty ? { ...item, type: ty.type, ...(ty.preset ?? {}) } : item;
   });
+  const t = useT();
   // Types like "Government publication" share a CSL type with others and have no preset to tell them apart,
   // so remember which one was picked.
   const [chosenKey, setChosenKey] = useState<string | null>(initialKey && initialKey !== PREFORMATTED_KEY ? initialKey : null);
@@ -179,7 +182,7 @@ export default function Editor({ item, isNew, styleId, locale, onSave, onCancel,
     return d;
   });
   const preformatted = typeof draft._preformatted === "string";
-  const chosen = chosenKey ? TYPES.find((t) => t.key === chosenKey) : undefined;
+  const chosen = chosenKey ? TYPES.find((x) => x.key === chosenKey) : undefined;
   const chosenStillFits = !!chosen && chosen.type === draft.type && (!chosen.preset || Object.entries(chosen.preset).every(([k, v]) => draft[k] === v));
   const def: TypeDef = preformatted ? typeDef("document") : chosen && chosenStillFits ? chosen : typeDefFor(draft);
 
@@ -235,23 +238,23 @@ export default function Editor({ item, isNew, styleId, locale, onSave, onCancel,
       setDraft((d) => ({ ...d, type: "document", _preformatted: d._preformatted ?? "" }));
       return;
     }
-    const t = TYPES.find((x) => x.key === key);
-    if (!t) return;
+    const ty = TYPES.find((x) => x.key === key);
+    if (!ty) return;
     setChosenKey(key);
     setDraft((d) => {
-      const next: CslItem = { ...d, type: t.type };
+      const next: CslItem = { ...d, type: ty.type };
       delete next._preformatted;
       delete next._intext;
       // Clear values left by a previous preset.
       const old = typeDefFor(d);
       if (old.preset) for (const k of Object.keys(old.preset)) if (next[k] === old.preset[k]) delete next[k];
-      if (t.preset) Object.assign(next, t.preset);
+      if (ty.preset) Object.assign(next, ty.preset);
       return next;
     });
-    if (["webpage", "post-weblog", "post", "article-newspaper", "article-magazine", "motion_picture"].includes(t.type) && !dates.accessed) {
+    if (["webpage", "post-weblog", "post", "article-newspaper", "article-magazine", "motion_picture"].includes(ty.type) && !dates.accessed) {
       setDates((d) => ({ ...d, accessed: dateToInput(today()) }));
     }
-    if (!rows.length) setRows([{ key: rowKey++, role: t.roles[0], org: false, given: "", family: "", literal: "", extra: {} }]);
+    if (!rows.length) setRows([{ key: rowKey++, role: ty.roles[0], org: false, given: "", family: "", literal: "", extra: {} }]);
   }
 
   const shown = new Set(def.fields.map((x) => x.key));
@@ -265,21 +268,21 @@ export default function Editor({ item, isNew, styleId, locale, onSave, onCancel,
       const bad = !!dates[fd.key]?.trim() && (!parsed || (!parsed["date-parts"] && !parsed.literal));
       return (
         <label className={`field${warned ? " warned" : ""}`} key={fd.key} htmlFor={id}>
-          <span>{fd.label}</span>
+          <span>{t(fd.label)}</span>
           <div style={{ display: "flex", gap: 6 }}>
             <input
               id={id}
               value={dates[fd.key] ?? ""}
-              placeholder={fd.hint ?? "YYYY-MM-DD"}
+              placeholder={t(fd.hint ?? "YYYY-MM-DD")}
               onChange={(e) => setDates((d) => ({ ...d, [fd.key]: e.target.value }))}
             />
             {fd.key === "accessed" && (
               <button type="button" className="btn small" onClick={() => setDates((d) => ({ ...d, accessed: dateToInput(today()) }))}>
-                Today
+                {t("Today")}
               </button>
             )}
           </div>
-          {bad && <div className="hint">Couldn&apos;t read that date. Try 2024-03-15, March 2024, or 2024.</div>}
+          {bad && <div className="hint">{t("Couldn't read that date. Try 2024-03-15, March 2024, or 2024.")}</div>}
         </label>
       );
     }
@@ -287,16 +290,16 @@ export default function Editor({ item, isNew, styleId, locale, onSave, onCancel,
     const str = value === undefined || value === null ? "" : String(value);
     return (
       <label className={`field${warned ? " warned" : ""}`} key={fd.key} htmlFor={id}>
-        <span>{fd.label}</span>
+        <span>{t(fd.label)}</span>
         {fd.kind === "long" ? (
           <textarea id={id} value={str} onChange={(e) => set(fd.key, e.target.value)} style={{ fontFamily: "inherit", fontSize: 16, minHeight: 80 }} />
         ) : fd.key === "URL" || fd.key === "DOI" ? (
           <div className="with-action">
-            <input id={id} value={str} placeholder={fd.hint} inputMode="url" spellCheck={false} onChange={(e) => set(fd.key, e.target.value)} />
-            <OpenLink href={fd.key === "DOI" ? doiHref(str) : urlHref(str)} label={fd.key === "DOI" ? "Open the DOI in a new tab" : "Open the link in a new tab"} />
+            <input id={id} value={str} placeholder={fd.hint && t(fd.hint)} inputMode="url" spellCheck={false} onChange={(e) => set(fd.key, e.target.value)} />
+            <OpenLink href={fd.key === "DOI" ? doiHref(str) : urlHref(str)} label={fd.key === "DOI" ? t("Open the DOI in a new tab") : t("Open the link in a new tab")} />
           </div>
         ) : (
-          <input id={id} value={str} placeholder={fd.hint} onChange={(e) => set(fd.key, e.target.value)} />
+          <input id={id} value={str} placeholder={fd.hint && t(fd.hint)} onChange={(e) => set(fd.key, e.target.value)} />
         )}
       </label>
     );
@@ -319,15 +322,15 @@ export default function Editor({ item, isNew, styleId, locale, onSave, onCancel,
   }
 
   const currentKey = preformatted ? PREFORMATTED_KEY : def.key;
-  const common = TYPES.filter((t) => COMMON_KEYS.includes(t.key));
-  const rest = TYPES.filter((t) => !COMMON_KEYS.includes(t.key)).sort((a, b) => a.label.localeCompare(b.label));
+  const common = TYPES.filter((x) => COMMON_KEYS.includes(x.key));
+  const rest = TYPES.filter((x) => !COMMON_KEYS.includes(x.key)).sort((a, b) => t(a.label).localeCompare(t(b.label)));
 
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onCancel()}>
       <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="editor-title" tabIndex={-1} ref={dialogRef} style={{ outline: "none" }}>
         <div className="dialog-head">
-          <h2 id="editor-title">{isNew ? "New source" : "Edit source"}</h2>
-          <button type="button" className="close" aria-label="Close" onClick={onCancel}>×</button>
+          <h2 id="editor-title">{isNew ? t("New source") : t("Edit source")}</h2>
+          <button type="button" className="close" aria-label={t("Close")} onClick={onCancel}>×</button>
         </div>
         <form
           onSubmit={(e) => {
@@ -338,29 +341,29 @@ export default function Editor({ item, isNew, styleId, locale, onSave, onCancel,
           <div className="dialog-body">
             {preview && (preview.bib || preview.intext) && !preformatted && (
               <div className="preview" aria-live="polite">
-                <span className="k">Preview</span>
+                <span className="k">{t("Preview")}</span>
                 <div className="hanging" dangerouslySetInnerHTML={{ __html: preview.bib }} />
                 {preview.intext && (
                   <div style={{ marginTop: 6, color: "var(--faint)", fontSize: 15 }}>
-                    In-text: <span style={{ color: "var(--ink)" }} dangerouslySetInnerHTML={{ __html: preview.intext }} />
+                    {t("In-text:")} <span style={{ color: "var(--ink)" }} dangerouslySetInnerHTML={{ __html: preview.intext }} />
                   </div>
                 )}
               </div>
             )}
 
             <label className="field" htmlFor="f-type">
-              <span>Source type</span>
+              <span>{t("Source type")}</span>
               <select id="f-type" value={currentKey} onChange={(e) => changeType(e.target.value)}>
-                <optgroup label="Common">
-                  {common.map((t) => (
-                    <option key={t.key} value={t.key}>{t.label}</option>
+                <optgroup label={t("Common")}>
+                  {common.map((x) => (
+                    <option key={x.key} value={x.key}>{t(x.label)}</option>
                   ))}
                 </optgroup>
-                <optgroup label="More">
-                  {rest.map((t) => (
-                    <option key={t.key} value={t.key}>{t.label}</option>
+                <optgroup label={t("More")}>
+                  {rest.map((x) => (
+                    <option key={x.key} value={x.key}>{t(x.label)}</option>
                   ))}
-                  <option value={PREFORMATTED_KEY}>Pre-formatted citation</option>
+                  <option value={PREFORMATTED_KEY}>{t("Pre-formatted citation")}</option>
                 </optgroup>
               </select>
             </label>
@@ -368,40 +371,40 @@ export default function Editor({ item, isNew, styleId, locale, onSave, onCancel,
             {preformatted ? (
               <>
                 <label className="field" htmlFor="f-pre">
-                  <span>Citation, exactly as it should appear</span>
+                  <span>{t("Citation, exactly as it should appear")}</span>
                   <textarea
                     id="f-pre"
                     value={String(draft._preformatted ?? "")}
                     onChange={(e) => set("_preformatted", e.target.value)}
                     style={{ fontFamily: "inherit", fontSize: 16 }}
                   />
-                  <div className="hint">Wrap italic text in &lt;i&gt;…&lt;/i&gt;. It&apos;s placed in alphabetical order with the rest.</div>
+                  <div className="hint">{t("Wrap italic text in <i>…</i>. It's placed in alphabetical order with the rest.")}</div>
                 </label>
                 <label className="field" htmlFor="f-intext">
-                  <span>In-text citation (optional)</span>
-                  <input id="f-intext" value={String(draft._intext ?? "")} placeholder="e.g. (Smith, 2020)" onChange={(e) => set("_intext", e.target.value)} />
+                  <span>{t("In-text citation (optional)")}</span>
+                  <input id="f-intext" value={String(draft._intext ?? "")} placeholder={t("e.g. (Smith, 2020)")} onChange={(e) => set("_intext", e.target.value)} />
                 </label>
               </>
             ) : (
               <>
                 <div className="names">
-                  <span className="names-label">Contributors</span>
+                  <span className="names-label">{t("Contributors")}</span>
                   {rows.map((r, i) => (
                     <div className="name-row" key={r.key}>
                       <select
-                        aria-label="Role"
+                        aria-label={t("Role")}
                         value={r.role}
                         onChange={(e) => setRows((rs) => rs.map((x) => (x.key === r.key ? { ...x, role: e.target.value } : x)))}
                       >
                         {Array.from(new Set([...roleOptions, ...NAME_KEYS])).map((role) => (
-                          <option key={role} value={role}>{ROLE_LABELS[role] ?? role}</option>
+                          <option key={role} value={role}>{ROLE_LABELS[role] ? t(ROLE_LABELS[role]) : role}</option>
                         ))}
                       </select>
                       {r.org ? (
                         <input
                           className="grow"
-                          aria-label="Organization name"
-                          placeholder="Organization or single name"
+                          aria-label={t("Organization name")}
+                          placeholder={t("Organization or single name")}
                           value={r.literal}
                           onChange={(e) => setRows((rs) => rs.map((x) => (x.key === r.key ? { ...x, literal: e.target.value } : x)))}
                         />
@@ -409,15 +412,15 @@ export default function Editor({ item, isNew, styleId, locale, onSave, onCancel,
                         <>
                           <input
                             className="grow"
-                            aria-label="First and middle names"
-                            placeholder="First"
+                            aria-label={t("First and middle names")}
+                            placeholder={t("First")}
                             value={r.given}
                             onChange={(e) => setRows((rs) => rs.map((x) => (x.key === r.key ? { ...x, given: e.target.value } : x)))}
                           />
                           <input
                             className="grow"
-                            aria-label="Last name"
-                            placeholder="Last"
+                            aria-label={t("Last name")}
+                            placeholder={t("Last")}
                             value={r.family}
                             onChange={(e) => setRows((rs) => rs.map((x) => (x.key === r.key ? { ...x, family: e.target.value } : x)))}
                           />
@@ -426,8 +429,8 @@ export default function Editor({ item, isNew, styleId, locale, onSave, onCancel,
                       <button
                         type="button"
                         className="icon-btn"
-                        title={r.org ? "Switch to a person" : "Switch to an organization"}
-                        aria-label={r.org ? "Switch to a person" : "Switch to an organization"}
+                        title={r.org ? t("Switch to a person") : t("Switch to an organization")}
+                        aria-label={r.org ? t("Switch to a person") : t("Switch to an organization")}
                         onClick={() =>
                           setRows((rs) =>
                             rs.map((x) =>
@@ -440,18 +443,18 @@ export default function Editor({ item, isNew, styleId, locale, onSave, onCancel,
                           )
                         }
                       >
-                        {r.org ? "Aa" : "Org"}
+                        {r.org ? "Aa" : t("Org")}
                       </button>
-                      <button type="button" className="icon-btn" aria-label="Move up" title="Move up" disabled={i === 0} onClick={() => moveRow(i, -1)}>↑</button>
-                      <button type="button" className="icon-btn" aria-label="Remove contributor" title="Remove" onClick={() => setRows((rs) => rs.filter((x) => x.key !== r.key))}>×</button>
+                      <button type="button" className="icon-btn" aria-label={t("Move up")} title={t("Move up")} disabled={i === 0} onClick={() => moveRow(i, -1)}>↑</button>
+                      <button type="button" className="icon-btn" aria-label={t("Remove contributor")} title={t("Remove")} onClick={() => setRows((rs) => rs.filter((x) => x.key !== r.key))}>×</button>
                     </div>
                   ))}
                   <div className="names-actions">
                     <button type="button" className="link-btn" onClick={() => setRows((rs) => [...rs, { key: rowKey++, role: def.roles[0], org: false, given: "", family: "", literal: "", extra: {} }])}>
-                      Add person
+                      {t("Add person")}
                     </button>
                     <button type="button" className="link-btn" onClick={() => setRows((rs) => [...rs, { key: rowKey++, role: def.roles[0], org: true, given: "", family: "", literal: "", extra: {} }])}>
-                      Add organization
+                      {t("Add organization")}
                     </button>
                   </div>
                 </div>
@@ -459,7 +462,7 @@ export default function Editor({ item, isNew, styleId, locale, onSave, onCancel,
                 {def.fields.map(field)}
 
                 <details className="more">
-                  <summary>More fields</summary>
+                  <summary>{t("More fields")}</summary>
                   {EXTRA_FIELDS.map(field)}
                   {leftovers.map((k) => field({ key: k, label: k.replace(/[-_]/g, " ").replace(/^./, (c) => c.toUpperCase()) }))}
                 </details>
@@ -467,7 +470,7 @@ export default function Editor({ item, isNew, styleId, locale, onSave, onCancel,
                 {warnings.length > 0 && (
                   <div className="warnings">
                     {warnings.map((w) => (
-                      <div key={w.field + w.message}>{w.message}</div>
+                      <div key={w.field + w.message}>{t(w.message)}</div>
                     ))}
                   </div>
                 )}
@@ -476,11 +479,11 @@ export default function Editor({ item, isNew, styleId, locale, onSave, onCancel,
           </div>
           <div className="dialog-foot">
             {onDelete && (
-              <button type="button" className="link-btn" onClick={onDelete}>Delete</button>
+              <button type="button" className="link-btn" onClick={onDelete}>{t("Delete")}</button>
             )}
             <span className="spacer" />
-            <button type="button" className="btn" onClick={onCancel}>Cancel</button>
-            <button type="submit" className="btn primary">{isNew ? "Add to bibliography" : "Save"}</button>
+            <button type="button" className="btn" onClick={onCancel}>{t("Cancel")}</button>
+            <button type="submit" className="btn primary">{isNew ? t("Add to bibliography") : t("Save")}</button>
           </div>
         </form>
       </div>

@@ -1,15 +1,16 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PREFORMATTED_KEY, TYPES, TYPE_ALIASES, TYPE_GROUPS, type TypeDef } from "@/lib/fields";
+import { translate, useLang, useT } from "@/lib/i18n";
 
 export type CiteMode = "auto" | "website" | "book" | "journal" | "preformatted";
 
-export const MODES: { mode: CiteMode; label: string; placeholder: string; short: string; manualKey: string; prefer?: string[] }[] = [
-  { mode: "auto", label: "Anything", placeholder: "Paste a link, DOI or ISBN, or search by title", short: "Link, DOI, ISBN or title", manualKey: "webpage" },
-  { mode: "website", label: "Website", placeholder: "Paste a web page link (links to PDFs work too)", short: "Paste a web page link", manualKey: "webpage", prefer: ["webpage", "post-weblog", "article-newspaper", "article-magazine"] },
-  { mode: "book", label: "Book", placeholder: "ISBN, or a book's title and author", short: "ISBN or book title", manualKey: "book", prefer: ["book", "chapter"] },
-  { mode: "journal", label: "Journal", placeholder: "DOI, PubMed ID, or an article's title", short: "DOI, PubMed ID or title", manualKey: "article-journal", prefer: ["article-journal", "paper-conference", "article", "chapter"] },
-  { mode: "preformatted", label: "Pre-formatted", placeholder: "Paste a finished citation exactly as it should appear (one per line)", short: "Paste a finished citation", manualKey: PREFORMATTED_KEY },
+export const MODES: { mode: CiteMode; label: string; placeholder: string; short: string; tiny: string; manualKey: string; prefer?: string[] }[] = [
+  { mode: "auto", label: "Anything", placeholder: "Paste a link, DOI or ISBN, or search by title", short: "Link, DOI, ISBN or title", tiny: "Link, DOI or title", manualKey: "webpage" },
+  { mode: "website", label: "Website", placeholder: "Paste a web page link (links to PDFs work too)", short: "Paste a web page link", tiny: "Web page link", manualKey: "webpage", prefer: ["webpage", "post-weblog", "article-newspaper", "article-magazine"] },
+  { mode: "book", label: "Book", placeholder: "ISBN, or a book's title and author", short: "ISBN or book title", tiny: "ISBN or title", manualKey: "book", prefer: ["book", "chapter"] },
+  { mode: "journal", label: "Journal", placeholder: "DOI, PubMed ID, or an article's title", short: "DOI, PubMed ID or title", tiny: "DOI or title", manualKey: "article-journal", prefer: ["article-journal", "paper-conference", "article", "chapter"] },
+  { mode: "preformatted", label: "Pre-formatted", placeholder: "Paste a finished citation exactly as it should appear (one per line)", short: "Paste a finished citation", tiny: "Your citation", manualKey: PREFORMATTED_KEY },
 ];
 
 const ICON: Record<CiteMode, React.ReactNode> = {
@@ -66,19 +67,25 @@ const GROUPS: { label: string; items: Entry[] }[] = (() => {
   return groups;
 })();
 
-function matches(e: Entry, q: string): number {
-  const label = e.label.toLowerCase();
-  const words = `${label} ${e.key.replace(/[-_]/g, " ")} ${TYPE_ALIASES[e.key] ?? ""}`.toLowerCase();
-  const parts = q.toLowerCase().split(/\s+/).filter(Boolean);
+/** Lowercase and strip accents so "articulo" finds "Artículo". */
+const fold = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+/** Matches the English label and aliases, and the translated label when one is shown. */
+function matches(e: Entry, q: string, shown: string): number {
+  const labels = [...new Set([fold(shown), fold(e.label)])];
+  const words = `${labels.join(" ")} ${e.key.replace(/[-_]/g, " ")} ${TYPE_ALIASES[e.key] ?? ""}`.toLowerCase();
+  const parts = fold(q).split(/\s+/).filter(Boolean);
   if (!parts.every((p) => words.includes(p))) return 0;
-  if (label.startsWith(parts[0])) return 3;
-  if (label.split(/\W+/).some((w) => w.startsWith(parts[0]))) return 2;
+  if (labels.some((l) => l.startsWith(parts[0]))) return 3;
+  if (labels.some((l) => l.split(/[^\p{L}\p{N}]+/u).some((w) => w.startsWith(parts[0])))) return 2;
   return 1;
 }
 
 type Props = { mode: CiteMode; onMode: (m: CiteMode) => void; onPickType: (key: string) => void };
 
 export default function CiteTabs({ mode, onMode, onPickType }: Props) {
+  const t = useT();
+  const lang = useLang();
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const [active, setActive] = useState(0);
@@ -99,11 +106,11 @@ export default function CiteTabs({ mode, onMode, onPickType }: Props) {
     if (!q.trim()) return null;
     const all = [...BY_KEY.values()];
     return all
-      .map((e) => ({ e, s: matches(e, q.trim()) }))
+      .map((e) => ({ e, s: matches(e, q.trim(), translate(lang, e.label)) }))
       .filter((x) => x.s > 0)
-      .sort((a, b) => b.s - a.s || a.e.label.localeCompare(b.e.label))
+      .sort((a, b) => b.s - a.s || translate(lang, a.e.label).localeCompare(translate(lang, b.e.label)))
       .map((x) => x.e);
-  }, [q]);
+  }, [q, lang]);
 
   const recentEntries = recent.map((k) => BY_KEY.get(k)).filter((e): e is Entry => !!e);
   const order: Entry[] = flat ?? [...recentEntries, ...GROUPS.flatMap((g) => g.items)];
@@ -147,24 +154,24 @@ export default function CiteTabs({ mode, onMode, onPickType }: Props) {
         onMouseEnter={() => setActive(i)}
         onClick={() => pick(e.key)}
       >
-        {e.label}
+        {t(e.label)}
       </button>
     );
   };
 
   return (
     <div className="cite-tabs" ref={wrap}>
-      <span className="cite-a">Cite a</span>
-      <div className="tabs" role="tablist" aria-label="What are you citing?">
+      <span className="cite-a">{t("Cite a")}</span>
+      <div className="tabs" role="tablist" aria-label={t("What are you citing?")}>
         {MODES.map((m) => (
           <button key={m.mode} type="button" role="tab" aria-selected={mode === m.mode} className={`tab${mode === m.mode ? " on" : ""}`} onClick={() => { onMode(m.mode); setOpen(false); }}>
             <Icon mode={m.mode} />
-            <span>{m.label}</span>
+            <span>{t(m.label)}</span>
           </button>
         ))}
       </div>
       <button type="button" className={`tab more${open ? " on" : ""}`} aria-haspopup="listbox" aria-expanded={open} onClick={toggle}>
-          <span>More</span>
+          <span>{t("More")}</span>
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" className="chev"><path d="M6 9l6 6 6-6" /></svg>
         </button>
 
@@ -183,8 +190,8 @@ export default function CiteTabs({ mode, onMode, onPickType }: Props) {
               ref={search}
               value={q}
               onChange={(e) => { setQ(e.target.value); setActive(0); }}
-              placeholder={`Search ${BY_KEY.size} source types: try "ChatGPT", "court case", "podcast"`}
-              aria-label="Search source types"
+              placeholder={t("Search {n} source types: try \"ChatGPT\", \"court case\", \"podcast\"", { n: BY_KEY.size })}
+              aria-label={t("Search source types")}
               role="combobox"
               aria-expanded="true"
               aria-controls="type-list"
@@ -192,19 +199,19 @@ export default function CiteTabs({ mode, onMode, onPickType }: Props) {
           </div>
           <div className="type-body" id="type-list" role="listbox">
             {flat ? (
-              flat.length ? <div className="type-flat">{flat.map((e) => item(e))}</div> : <p className="type-empty">No match. Use &ldquo;Other document&rdquo; or a pre-formatted citation.</p>
+              flat.length ? <div className="type-flat">{flat.map((e) => item(e))}</div> : <p className="type-empty">{t("No match. Use “Other document” or a pre-formatted citation.")}</p>
             ) : (
               <>
                 {recentEntries.length > 0 && (
                   <div className="type-recent">
-                    <div className="type-group-label">Recent</div>
+                    <div className="type-group-label">{t("Recent")}</div>
                     <div className="type-chips">{recentEntries.map((e) => item(e, "r-"))}</div>
                   </div>
                 )}
                 <div className="type-groups">
                   {GROUPS.map((g) => (
                     <div key={g.label} className="type-group">
-                      <div className="type-group-label">{g.label}</div>
+                      <div className="type-group-label">{t(g.label)}</div>
                       {g.items.map((e) => item(e))}
                     </div>
                   ))}
@@ -212,7 +219,7 @@ export default function CiteTabs({ mode, onMode, onPickType }: Props) {
               </>
             )}
           </div>
-          <div className="type-foot">Picking a type opens the form for it. ↑ ↓ to move, Enter to pick, Esc to close.</div>
+          <div className="type-foot">{t("Picking a type opens the form for it. ↑ ↓ to move, Enter to pick, Esc to close.")}</div>
         </div>
       )}
     </div>

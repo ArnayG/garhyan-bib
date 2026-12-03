@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import { useT } from "@/lib/i18n";
 
 const PICKS = ["📚", "📖", "📝", "✏️", "🎓", "🔬", "🧪", "🧬", "⚖️", "🏛️", "🌍", "🌱", "💡", "🧠", "📊", "💻", "🎨", "🎵", "🎬", "📰", "🩺", "⚙️", "🚀", "⭐"];
 
@@ -11,6 +12,7 @@ export function firstEmoji(raw: string): string {
 }
 
 export default function EmojiDialog({ name, current, onSave, onClose }: { name: string; current: string; onSave: (emoji: string) => void; onClose: () => void }) {
+  const t = useT();
   const [typed, setTyped] = useState("");
   useEffect(() => {
     const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -23,13 +25,13 @@ export default function EmojiDialog({ name, current, onSave, onClose }: { name: 
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="dialog narrow" role="dialog" aria-modal="true" aria-labelledby="emoji-title">
         <div className="dialog-head">
-          <h2 id="emoji-title">Emoji for “{name}”</h2>
-          <button type="button" className="close" aria-label="Close" onClick={onClose}>×</button>
+          <h2 id="emoji-title">{t("Emoji for “{name}”", { name })}</h2>
+          <button type="button" className="close" aria-label={t("Close")} onClick={onClose}>×</button>
         </div>
         <div className="dialog-body">
-          <div className="emoji-grid" role="group" aria-label="Pick an emoji">
+          <div className="emoji-grid" role="group" aria-label={t("Pick an emoji")}>
             {PICKS.map((e) => (
-              <button key={e} type="button" className={e === current ? "on" : ""} aria-label={`Use ${e}`} onClick={() => onSave(e)}>{e}</button>
+              <button key={e} type="button" className={e === current ? "on" : ""} aria-label={t("Use {emoji}", { emoji: e })} onClick={() => onSave(e)}>{e}</button>
             ))}
           </div>
           <form
@@ -40,16 +42,16 @@ export default function EmojiDialog({ name, current, onSave, onClose }: { name: 
             }}
           >
             <label className="field" htmlFor="emoji-own">
-              <span>Or type or paste any emoji</span>
+              <span>{t("Or type or paste any emoji")}</span>
               <input id="emoji-own" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" maxLength={16} />
             </label>
-            <button type="submit" className="btn" disabled={!custom}>Use {custom}</button>
+            <button type="submit" className="btn" disabled={!custom}>{t("Use {emoji}", { emoji: custom })}</button>
           </form>
         </div>
         <div className="dialog-foot">
-          {current && <button type="button" className="btn" onClick={() => onSave("")}>No emoji</button>}
+          {current && <button type="button" className="btn" onClick={() => onSave("")}>{t("No emoji")}</button>}
           <span className="spacer" />
-          <button type="button" className="btn" onClick={onClose}>Cancel</button>
+          <button type="button" className="btn" onClick={onClose}>{t("Cancel")}</button>
         </div>
       </div>
     </div>

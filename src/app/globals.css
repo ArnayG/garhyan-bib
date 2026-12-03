@@ -140,7 +140,7 @@ footer {
 }
 footer a { color: var(--faint); text-decoration: none; }
 footer a:hover { color: var(--ink); }
-footer .lang-switch { margin-left: auto; }
+footer .footer-end { display: inline-flex; align-items: center; gap: 14px; margin-left: auto; white-space: nowrap; }
 
 /* ── Buttons ───────────────────────────────────────────── */
 
@@ -324,13 +324,14 @@ footer .lang-switch { margin-left: auto; }
   border-bottom: 1px solid var(--rule);
 }
 .bib-head h2 {
-  flex: 1;
-  min-width: 0;
+  /* Keeps its width; the buttons wrap below it on narrow screens instead of overlapping. */
+  flex: 1 0 auto;
   color: var(--ink);
   font-size: 26px;
   font-weight: 500;
   letter-spacing: -0.01em;
 }
+.bib-head .head-actions { display: inline-flex; gap: 10px; margin-left: auto; }
 .bib-head .count { color: var(--faint); font-size: 15px; font-weight: 400; margin-left: 8px; }
 
 .empty {

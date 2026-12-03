@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { normalizeFolder } from "@/lib/folders";
+import { useT } from "@/lib/i18n";
 
 type Props = {
   title: string;
@@ -14,6 +15,7 @@ type Props = {
 };
 
 export default function FolderDialog({ title, initial, folders, clearLabel, onSave, onClose }: Props) {
+  const t = useT();
   const [value, setValue] = useState(initial);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => input.current?.select(), []);
@@ -38,16 +40,16 @@ export default function FolderDialog({ title, initial, folders, clearLabel, onSa
       >
         <div className="dialog-head">
           <h2 id="folder-title">{title}</h2>
-          <button type="button" className="close" aria-label="Close" onClick={onClose}>×</button>
+          <button type="button" className="close" aria-label={t("Close")} onClick={onClose}>×</button>
         </div>
         <div className="dialog-body">
           <label className="field" htmlFor="folder-name">
-            <span>Folder</span>
-            <input id="folder-name" ref={input} value={value} maxLength={120} autoComplete="off" placeholder="e.g. School/History" onChange={(e) => setValue(e.target.value)} />
+            <span>{t("Folder")}</span>
+            <input id="folder-name" ref={input} value={value} maxLength={120} autoComplete="off" placeholder={t("e.g. School/History")} onChange={(e) => setValue(e.target.value)} />
           </label>
-          <p className="folder-hint">Use / for a folder inside a folder.</p>
+          <p className="folder-hint">{t("Use / for a folder inside a folder.")}</p>
           {picks.length > 0 && (
-            <div className="folder-picks" aria-label="Existing folders">
+            <div className="folder-picks" aria-label={t("Existing folders")}>
               {picks.map((f) => (
                 <button key={f} type="button" className={`chip${normalizeFolder(value) === f ? " on" : ""}`} onClick={() => setValue(f)}>
                   {f}
@@ -61,8 +63,8 @@ export default function FolderDialog({ title, initial, folders, clearLabel, onSa
             <button type="button" className="btn" onClick={() => onSave("")}>{clearLabel}</button>
           )}
           <span className="spacer" />
-          <button type="button" className="btn" onClick={onClose}>Cancel</button>
-          <button type="submit" className="btn primary" disabled={!normalizeFolder(value) || normalizeFolder(value) === normalizeFolder(initial)}>Save</button>
+          <button type="button" className="btn" onClick={onClose}>{t("Cancel")}</button>
+          <button type="submit" className="btn primary" disabled={!normalizeFolder(value) || normalizeFolder(value) === normalizeFolder(initial)}>{t("Save")}</button>
         </div>
       </form>
     </div>
