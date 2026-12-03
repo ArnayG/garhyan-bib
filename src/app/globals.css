@@ -140,7 +140,7 @@ footer {
 }
 footer a { color: var(--faint); text-decoration: none; }
 footer a:hover { color: var(--ink); }
-footer .theme { margin-left: auto; }
+footer .lang-switch { margin-left: auto; }
 
 /* ── Buttons ───────────────────────────────────────────── */
 
@@ -865,6 +865,9 @@ a, button, input, textarea, select, .result {
 .emoji-grid button.on { border-color: var(--ink); }
 .emoji-custom { display: flex; align-items: flex-end; gap: 8px; margin-top: 16px; }
 .emoji-custom .field { flex: 1; min-width: 0; }
+/* Language picker */
+.lang-switch select { border: 0; background: none; color: var(--faint); font: inherit; font-size: inherit; padding: 2px 0; cursor: pointer; }
+.lang-switch select:hover { color: var(--ink); }
 /* Barcode scanner */
 .scan-view { position: relative; overflow: hidden; border-radius: 10px; background: #000; aspect-ratio: 4 / 3; }
 .scan-view video { width: 100%; height: 100%; object-fit: cover; display: block; }

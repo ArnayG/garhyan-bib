@@ -11,6 +11,7 @@ import FolderDialog from "./FolderDialog";
 import ImportDialog from "./ImportDialog";
 import ScanDialog, { canScan } from "./ScanDialog";
 import StylePicker from "./StylePicker";
+import LangSwitch from "./LangSwitch";
 import ThemeToggle from "./ThemeToggle";
 import { copyRich, copyText } from "@/lib/clipboard";
 import { PREFORMATTED_KEY, TYPES, typeDefFor } from "@/lib/fields";
@@ -1047,6 +1048,7 @@ export default function App() {
       <footer>
         <span>{account.username ? "Free, no ads. Synced to your account." : "Free, no ads, no account needed. Saved in this browser."}</span>
         <a href="https://arnay.garhyan.com">Made by Arnay Garhyan</a>
+        <LangSwitch />
         <ThemeToggle />
       </footer>
 
