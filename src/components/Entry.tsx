@@ -37,16 +37,21 @@ export default function Entry({ id, html, engine, warnings, fresh, open, onToggl
 
   const cites = useMemo(() => {
     if (!open || !engine) return null;
-    const base = { id, ...(locator.trim() ? { locator: locator.trim(), label: label === "timestamp" ? "page" : label } : {}) };
+    const loc = locator.trim();
+    // "timestamp" isn't a CSL locator label, so a time is passed as a "page" locator.
+    const base = { id, ...(loc ? { locator: loc, label: label === "timestamp" ? "page" : label } : {}) };
     try {
-      if (note) {
-        return { main: engine.citation([base], "note"), narrative: null };
-      }
-      return { main: engine.citation([base], "parenthetical"), narrative: engine.citation([base], "narrative") };
+      if (note) return { main: engine.citation([base], "note"), narrative: null };
+      const main = engine.citation([base], "parenthetical");
+      const narrative = engine.citation([base], "narrative");
+      // Only offer the narrative form when it reads differently.
+      return { main, narrative: narrative.text && narrative.text !== main.text ? narrative : null };
     } catch {
       return null;
     }
   }, [open, engine, id, locator, label, note]);
+  const main = cites?.main;
+  const narrative = cites?.narrative;
 
   return (
     <li className={`entry${fresh ? " fresh" : ""}${selected ? " selected" : ""}`} id={`e-${id}`}>
@@ -83,18 +88,18 @@ export default function Entry({ id, html, engine, warnings, fresh, open, onToggl
       </div>
       {open && (
         <div className="intext">
-          {cites?.main && (
+          {main && (
             <div className="intext-row">
               <span className="k">{note ? t("Footnote") : t("Parenthetical")}</span>
-              <span className="v" dangerouslySetInnerHTML={{ __html: cites.main.html }} />
-              <button type="button" className="link-btn" onClick={() => onCopyIntext(cites.main.html, cites.main.text)}>{t("Copy")}</button>
+              <span className="v" dangerouslySetInnerHTML={{ __html: main.html }} />
+              <button type="button" className="link-btn" onClick={() => onCopyIntext(main.html, main.text)}>{t("Copy")}</button>
             </div>
           )}
-          {cites?.narrative && cites.narrative.text && cites.narrative.text !== cites.main.text && (
+          {narrative && (
             <div className="intext-row">
               <span className="k">{t("Narrative")}</span>
-              <span className="v" dangerouslySetInnerHTML={{ __html: cites.narrative.html }} />
-              <button type="button" className="link-btn" onClick={() => onCopyIntext(cites.narrative!.html, cites.narrative!.text)}>{t("Copy")}</button>
+              <span className="v" dangerouslySetInnerHTML={{ __html: narrative.html }} />
+              <button type="button" className="link-btn" onClick={() => onCopyIntext(narrative.html, narrative.text)}>{t("Copy")}</button>
             </div>
           )}
           <div className="intext-row">
