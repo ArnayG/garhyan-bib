@@ -1,20 +1,20 @@
 "use client";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type { CiteEngine } from "@/lib/cite/engine";
-import { COMMON_KEYS, PREFORMATTED_KEY, ROLE_LABELS, TYPES, typeDef, typeDefFor, type FieldDef, type TypeDef } from "@/lib/fields";
+import { COMMON_KEYS, NAME_ROLES, PREFORMATTED_KEY, ROLE_LABELS, TYPES, TYPE_BY_KEY, presetMatches, typeDef, typeDefFor, type FieldDef, type TypeDef } from "@/lib/fields";
 import { dateToInput, inputToDate } from "@/lib/text/dates";
 import { itemWarnings } from "@/lib/text/clean";
-import { useT } from "@/lib/i18n";
+import { translate, useLang, useT } from "@/lib/i18n";
 import type { CslDate, CslItem, CslName } from "@/lib/types";
 
-type NameRow = { key: number; role: string; org: boolean; given: string; family: string; literal: string; extra: CslName };
+type NameRow = { key: number; role: string; org: boolean; given: string; family: string; literal: string };
 
-const NAME_KEYS = Object.keys(ROLE_LABELS);
 let rowKey = 0;
+const newRow = (role: string, org = false): NameRow => ({ key: rowKey++, role, org, given: "", family: "", literal: "" });
 
 function toRows(item: CslItem): NameRow[] {
   const rows: NameRow[] = [];
-  for (const role of NAME_KEYS) {
+  for (const role of NAME_ROLES) {
     const list = item[role] as CslName[] | undefined;
     if (!Array.isArray(list)) continue;
     for (const n of list) {
@@ -27,7 +27,6 @@ function toRows(item: CslItem): NameRow[] {
         given,
         family: family + (n.suffix ? `, ${n.suffix}` : ""),
         literal: n.literal ?? "",
-        extra: n,
       });
     }
   }
@@ -35,6 +34,7 @@ function toRows(item: CslItem): NameRow[] {
 }
 
 const PARTICLES = /^((?:van der|van den|van de|de la|de los|von der|van|von|de|del|della|di|da|du|la|le|ten|ter|dos|das|do)\s+)/i;
+const SUFFIX = /,\s*(Jr\.?|Sr\.?|II|III|IV|V)$/i;
 
 function rowToName(r: NameRow): CslName | null {
   if (r.org) return r.literal.trim() ? { literal: r.literal.trim() } : null;
@@ -42,7 +42,7 @@ function rowToName(r: NameRow): CslName | null {
   let family = r.family.trim();
   if (!given && !family) return null;
   const n: CslName = {};
-  const suf = family.match(/,\s*(Jr\.?|Sr\.?|II|III|IV|V)$/i);
+  const suf = family.match(SUFFIX);
   if (suf) {
     n.suffix = suf[1];
     family = family.slice(0, suf.index).trim();
@@ -60,7 +60,7 @@ function rowToName(r: NameRow): CslName | null {
 
 function applyRows(item: CslItem, rows: NameRow[]): CslItem {
   const out: CslItem = { ...item };
-  for (const role of NAME_KEYS) delete out[role];
+  for (const role of NAME_ROLES) delete out[role];
   for (const r of rows) {
     const n = rowToName(r);
     if (!n) continue;
@@ -71,7 +71,10 @@ function applyRows(item: CslItem, rows: NameRow[]): CslItem {
   return out;
 }
 
-const SKIP = new Set(["id", "type", "_preformatted", "_intext", ...NAME_KEYS, "citation-key"]);
+const DATE_KEYS = ["issued", "accessed", "original-date", "event-date", "submitted"];
+const DATE_KEY_SET = new Set(DATE_KEYS);
+/** CSL types that get today's date as "Accessed" when picked. */
+const ACCESSED_TYPES = new Set(["webpage", "post-weblog", "post", "article-newspaper", "article-magazine", "motion_picture"]);
 
 const EXTRA_FIELDS: FieldDef[] = [
   { key: "title-short", label: "Short title" },
@@ -83,13 +86,18 @@ const EXTRA_FIELDS: FieldDef[] = [
   { key: "note", label: "Note" },
 ];
 
-function isDateKey(key: string) {
-  return ["issued", "accessed", "original-date", "event-date", "submitted"].includes(key);
-}
+/** Keys never offered as leftover fields under "More fields". */
+const NOT_LEFTOVER = new Set(["id", "type", "_preformatted", "_intext", "citation-key", ...NAME_ROLES, ...DATE_KEYS, ...EXTRA_FIELDS.map((x) => x.key)]);
 
-function today(): CslDate {
+const COMMON_TYPES = TYPES.filter((x) => COMMON_KEYS.includes(x.key));
+const OTHER_TYPES = TYPES.filter((x) => !COMMON_KEYS.includes(x.key));
+
+/** "event-place" -> "Event place". */
+const humanize = (key: string) => key.replace(/[-_]/g, " ").replace(/^./, (c) => c.toUpperCase());
+
+function todayInput(): string {
   const d = new Date();
-  return { "date-parts": [[d.getFullYear(), d.getMonth() + 1, d.getDate()]] };
+  return dateToInput({ "date-parts": [[d.getFullYear(), d.getMonth() + 1, d.getDate()]] });
 }
 
 /** A usable http(s) link from what's typed in the URL field, or null. */
@@ -109,25 +117,44 @@ function doiHref(raw: string): string | null {
   return m ? `https://doi.org/${m[0]}` : null;
 }
 
+/**
+ * The preview's own engine (so the main bibliography isn't touched), loaded lazily to keep
+ * citeproc out of the initial bundle. The last one is kept so reopening the editor reuses it.
+ */
+let previewEngine: { key: string; engine: Promise<CiteEngine> } | null = null;
+function loadPreviewEngine(styleId: string, locale: string): Promise<CiteEngine> {
+  const key = `${styleId}\n${locale}`;
+  if (previewEngine?.key !== key) {
+    const engine = import("@/lib/cite/engine").then(({ CiteEngine }) => CiteEngine.create(styleId, locale || undefined));
+    previewEngine = { key, engine };
+    // Let a failed load be retried next time.
+    engine.catch(() => {
+      if (previewEngine?.engine === engine) previewEngine = null;
+    });
+  }
+  return previewEngine.engine;
+}
+
+const OPEN_ICON = (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M14 4h6v6" />
+    <path d="M20 4l-9 9" />
+    <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
+  </svg>
+);
+
 function OpenLink({ href, label }: { href: string | null; label: string }) {
   const t = useT();
-  const icon = (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M14 4h6v6" />
-      <path d="M20 4l-9 9" />
-      <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
-    </svg>
-  );
   if (!href) {
     return (
       <span className="open-link disabled" aria-hidden="true" title={t("Enter a link to open it")}>
-        {icon}
+        {OPEN_ICON}
       </span>
     );
   }
   return (
     <a className="open-link" href={href} target="_blank" rel="noopener noreferrer" title={label} aria-label={label}>
-      {icon}
+      {OPEN_ICON}
     </a>
   );
 }
@@ -145,101 +172,100 @@ type Props = {
 };
 
 export default function Editor({ item, isNew, styleId, locale, onSave, onCancel, onDelete, initialKey }: Props) {
+  const t = useT();
+  const lang = useLang();
   const [draft, setDraft] = useState<CslItem>(() => {
     if (initialKey === PREFORMATTED_KEY) return { ...item, type: "document", _preformatted: item._preformatted ?? "" };
-    const ty = initialKey ? TYPES.find((x) => x.key === initialKey) : undefined;
+    const ty = initialKey ? TYPE_BY_KEY.get(initialKey) : undefined;
     return ty ? { ...item, type: ty.type, ...(ty.preset ?? {}) } : item;
   });
-  const t = useT();
   // Types like "Government publication" share a CSL type with others and have no preset to tell them apart,
   // so remember which one was picked.
   const [chosenKey, setChosenKey] = useState<string | null>(initialKey && initialKey !== PREFORMATTED_KEY ? initialKey : null);
-  const dialogRef = useRef<HTMLDivElement>(null);
-  const cancelRef = useRef(onCancel);
-  useEffect(() => {
-    cancelRef.current = onCancel;
-  });
+
   // Take focus on open, and close on Escape wherever focus is.
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const cancel = useEffectEvent(() => onCancel());
   useEffect(() => {
     const d = dialogRef.current;
     const first = d?.querySelector<HTMLElement>("[data-autofocus]") ?? null;
     (first ?? d)?.focus({ preventScroll: true });
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented) cancelRef.current();
+      if (e.key === "Escape" && !e.defaultPrevented) cancel();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
-  const startType = isNew && initialKey ? TYPES.find((x) => x.key === initialKey) : undefined;
+
+  const startType = isNew && initialKey ? TYPE_BY_KEY.get(initialKey) : undefined;
   const [rows, setRows] = useState<NameRow[]>(() => {
     const r = toRows(item);
-    return r.length || !startType ? r : [{ key: rowKey++, role: startType.roles[0], org: false, given: "", family: "", literal: "", extra: {} }];
+    return r.length || !startType ? r : [newRow(startType.roles[0])];
   });
   const [dates, setDates] = useState<Record<string, string>>(() => {
     const d: Record<string, string> = {};
-    for (const k of ["issued", "accessed", "original-date", "event-date", "submitted"]) d[k] = dateToInput(item[k] as CslDate | undefined);
-    if (startType && !d.accessed && startType.fields.some((x) => x.key === "accessed")) d.accessed = dateToInput(today());
+    for (const k of DATE_KEYS) d[k] = dateToInput(item[k] as CslDate | undefined);
+    if (startType && !d.accessed && startType.fields.some((x) => x.key === "accessed")) d.accessed = todayInput();
     return d;
   });
   const preformatted = typeof draft._preformatted === "string";
-  const chosen = chosenKey ? TYPES.find((x) => x.key === chosenKey) : undefined;
-  const chosenStillFits = !!chosen && chosen.type === draft.type && (!chosen.preset || Object.entries(chosen.preset).every(([k, v]) => draft[k] === v));
+  const chosen = chosenKey ? TYPE_BY_KEY.get(chosenKey) : undefined;
+  const chosenStillFits = !!chosen && chosen.type === draft.type && presetMatches(chosen, draft);
   const def: TypeDef = preformatted ? typeDef("document") : chosen && chosenStillFits ? chosen : typeDefFor(draft);
 
   const full = useMemo(() => {
-    let out = applyRows(draft, rows);
+    const out = applyRows(draft, rows);
     for (const [k, v] of Object.entries(dates)) {
       const parsed = v.trim() ? inputToDate(v) : undefined;
       if (parsed) out[k] = parsed;
       else delete out[k];
     }
     // Drop empty strings so styles don't print empty punctuation.
-    out = Object.fromEntries(Object.entries(out).filter(([, v]) => v !== "" && v !== undefined)) as CslItem;
-    return out;
+    return Object.fromEntries(Object.entries(out).filter(([, v]) => v !== "" && v !== undefined)) as CslItem;
   }, [draft, rows, dates]);
 
-  // Live preview with its own engine so the main bibliography isn't touched.
-  const [preview, setPreview] = useState<{ bib: string; intext: string } | null>(null);
-  const engineRef = useRef<CiteEngine | null>(null);
-  const [engineReady, setEngineReady] = useState(0);
+  const [engine, setEngine] = useState<CiteEngine | null>(null);
   useEffect(() => {
     let alive = true;
-    import("@/lib/cite/engine")
-      .then(({ CiteEngine }) => CiteEngine.create(styleId, locale || undefined))
-      .then((e) => {
-        if (!alive) return;
-        engineRef.current = e;
-        setEngineReady((n) => n + 1);
-      })
-      .catch(() => {});
+    loadPreviewEngine(styleId, locale).then(
+      (e) => {
+        if (alive) setEngine(e);
+      },
+      () => {},
+    );
     return () => {
       alive = false;
     };
   }, [styleId, locale]);
-  useEffect(() => {
-    const e = engineRef.current;
-    if (!e) return;
+  // Live preview (hidden for pre-formatted citations).
+  const preview = useMemo(() => {
+    if (!engine || preformatted) return null;
     try {
-      e.setItems([full]);
-      const b = e.bibliography();
-      const c = e.citation([{ id: full.id }], e.info.class === "note" ? "note" : "parenthetical");
-      setPreview({ bib: b.entries[0]?.html ?? "", intext: c.html });
+      engine.setItems([full]);
+      const b = engine.bibliography();
+      const c = engine.citation([{ id: full.id }], engine.info.class === "note" ? "note" : "parenthetical");
+      return { bib: b.entries[0]?.html ?? "", intext: c.html };
     } catch {
-      setPreview(null);
+      return null;
     }
-  }, [full, engineReady]);
+  }, [engine, full, preformatted]);
 
-  const warnings = preformatted ? [] : itemWarnings(full);
+  const warnings = useMemo(() => (preformatted ? [] : itemWarnings(full)), [full, preformatted]);
   const warnedFields = new Set(warnings.map((w) => w.field));
 
+  // "More" types sorted by their label in the current language.
+  const otherTypes = useMemo(() => OTHER_TYPES.slice().sort((a, b) => translate(lang, a.label).localeCompare(translate(lang, b.label))), [lang]);
+
   const set = (key: string, value: string) => setDraft((d) => ({ ...d, [key]: value }));
+  const updateRow = (key: number, change: Partial<NameRow> | ((r: NameRow) => Partial<NameRow>)) =>
+    setRows((rs) => rs.map((x) => (x.key === key ? { ...x, ...(typeof change === "function" ? change(x) : change) } : x)));
 
   function changeType(key: string) {
     if (key === PREFORMATTED_KEY) {
       setDraft((d) => ({ ...d, type: "document", _preformatted: d._preformatted ?? "" }));
       return;
     }
-    const ty = TYPES.find((x) => x.key === key);
+    const ty = TYPE_BY_KEY.get(key);
     if (!ty) return;
     setChosenKey(key);
     setDraft((d) => {
@@ -252,33 +278,32 @@ export default function Editor({ item, isNew, styleId, locale, onSave, onCancel,
       if (ty.preset) Object.assign(next, ty.preset);
       return next;
     });
-    if (["webpage", "post-weblog", "post", "article-newspaper", "article-magazine", "motion_picture"].includes(ty.type) && !dates.accessed) {
-      setDates((d) => ({ ...d, accessed: dateToInput(today()) }));
-    }
-    if (!rows.length) setRows([{ key: rowKey++, role: ty.roles[0], org: false, given: "", family: "", literal: "", extra: {} }]);
+    if (ACCESSED_TYPES.has(ty.type) && !dates.accessed) setDates((d) => ({ ...d, accessed: todayInput() }));
+    if (!rows.length) setRows([newRow(ty.roles[0])]);
   }
 
   const shown = new Set(def.fields.map((x) => x.key));
-  const leftovers = Object.keys(draft).filter((k) => !SKIP.has(k) && !shown.has(k) && !isDateKey(k) && !EXTRA_FIELDS.some((x) => x.key === k));
+  const leftovers = Object.keys(draft).filter((k) => !NOT_LEFTOVER.has(k) && !shown.has(k));
 
   function field(fd: FieldDef) {
     const id = `f-${fd.key}`;
-    const warned = warnedFields.has(fd.key);
-    if (fd.kind === "date" || isDateKey(fd.key)) {
-      const parsed = dates[fd.key]?.trim() ? inputToDate(dates[fd.key]) : undefined;
-      const bad = !!dates[fd.key]?.trim() && (!parsed || (!parsed["date-parts"] && !parsed.literal));
+    const className = `field${warnedFields.has(fd.key) ? " warned" : ""}`;
+    if (fd.kind === "date" || DATE_KEY_SET.has(fd.key)) {
+      const raw = dates[fd.key] ?? "";
+      const parsed = raw.trim() ? inputToDate(raw) : undefined;
+      const bad = !!raw.trim() && (!parsed || (!parsed["date-parts"] && !parsed.literal));
       return (
-        <label className={`field${warned ? " warned" : ""}`} key={fd.key} htmlFor={id}>
+        <label className={className} key={fd.key} htmlFor={id}>
           <span>{t(fd.label)}</span>
           <div style={{ display: "flex", gap: 6 }}>
             <input
               id={id}
-              value={dates[fd.key] ?? ""}
+              value={raw}
               placeholder={t(fd.hint ?? "YYYY-MM-DD")}
               onChange={(e) => setDates((d) => ({ ...d, [fd.key]: e.target.value }))}
             />
             {fd.key === "accessed" && (
-              <button type="button" className="btn small" onClick={() => setDates((d) => ({ ...d, accessed: dateToInput(today()) }))}>
+              <button type="button" className="btn small" onClick={() => setDates((d) => ({ ...d, accessed: todayInput() }))}>
                 {t("Today")}
               </button>
             )}
@@ -290,7 +315,7 @@ export default function Editor({ item, isNew, styleId, locale, onSave, onCancel,
     const value = draft[fd.key];
     const str = value === undefined || value === null ? "" : String(value);
     return (
-      <label className={`field${warned ? " warned" : ""}`} key={fd.key} htmlFor={id}>
+      <label className={className} key={fd.key} htmlFor={id}>
         <span>{t(fd.label)}</span>
         {fd.kind === "long" ? (
           <textarea id={id} value={str} onChange={(e) => set(fd.key, e.target.value)} style={{ fontFamily: "inherit", fontSize: 16, minHeight: 80 }} />
@@ -306,7 +331,8 @@ export default function Editor({ item, isNew, styleId, locale, onSave, onCancel,
     );
   }
 
-  const roleOptions = Array.from(new Set([...def.roles, ...rows.map((r) => r.role)]));
+  // This type's roles first, then any already in use, then the rest.
+  const roleChoices = Array.from(new Set([...def.roles, ...rows.map((r) => r.role), ...NAME_ROLES]));
 
   function moveRow(i: number, dir: -1 | 1) {
     setRows((rs) => {
@@ -318,14 +344,6 @@ export default function Editor({ item, isNew, styleId, locale, onSave, onCancel,
     });
   }
 
-  function save() {
-    onSave(full);
-  }
-
-  const currentKey = preformatted ? PREFORMATTED_KEY : def.key;
-  const common = TYPES.filter((x) => COMMON_KEYS.includes(x.key));
-  const rest = TYPES.filter((x) => !COMMON_KEYS.includes(x.key)).sort((a, b) => t(a.label).localeCompare(t(b.label)));
-
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onCancel()}>
       <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="editor-title" tabIndex={-1} ref={dialogRef} style={{ outline: "none" }}>
@@ -336,11 +354,11 @@ export default function Editor({ item, isNew, styleId, locale, onSave, onCancel,
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            save();
+            onSave(full);
           }}
         >
           <div className="dialog-body">
-            {preview && (preview.bib || preview.intext) && !preformatted && (
+            {preview && (preview.bib || preview.intext) && (
               <div className="preview" aria-live="polite">
                 <span className="k">{t("Preview")}</span>
                 <div className="hanging" dangerouslySetInnerHTML={{ __html: preview.bib }} />
@@ -354,14 +372,14 @@ export default function Editor({ item, isNew, styleId, locale, onSave, onCancel,
 
             <label className="field" htmlFor="f-type">
               <span>{t("Source type")}</span>
-              <select id="f-type" value={currentKey} onChange={(e) => changeType(e.target.value)}>
+              <select id="f-type" value={preformatted ? PREFORMATTED_KEY : def.key} onChange={(e) => changeType(e.target.value)}>
                 <optgroup label={t("Common")}>
-                  {common.map((x) => (
+                  {COMMON_TYPES.map((x) => (
                     <option key={x.key} value={x.key}>{t(x.label)}</option>
                   ))}
                 </optgroup>
                 <optgroup label={t("More")}>
-                  {rest.map((x) => (
+                  {otherTypes.map((x) => (
                     <option key={x.key} value={x.key}>{t(x.label)}</option>
                   ))}
                   <option value={PREFORMATTED_KEY}>{t("Pre-formatted citation")}</option>
@@ -392,12 +410,8 @@ export default function Editor({ item, isNew, styleId, locale, onSave, onCancel,
                   <span className="names-label">{t("Contributors")}</span>
                   {rows.map((r, i) => (
                     <div className="name-row" key={r.key}>
-                      <select
-                        aria-label={t("Role")}
-                        value={r.role}
-                        onChange={(e) => setRows((rs) => rs.map((x) => (x.key === r.key ? { ...x, role: e.target.value } : x)))}
-                      >
-                        {Array.from(new Set([...roleOptions, ...NAME_KEYS])).map((role) => (
+                      <select aria-label={t("Role")} value={r.role} onChange={(e) => updateRow(r.key, { role: e.target.value })}>
+                        {roleChoices.map((role) => (
                           <option key={role} value={role}>{ROLE_LABELS[role] ? t(ROLE_LABELS[role]) : role}</option>
                         ))}
                       </select>
@@ -407,7 +421,7 @@ export default function Editor({ item, isNew, styleId, locale, onSave, onCancel,
                           aria-label={t("Organization name")}
                           placeholder={t("Organization or single name")}
                           value={r.literal}
-                          onChange={(e) => setRows((rs) => rs.map((x) => (x.key === r.key ? { ...x, literal: e.target.value } : x)))}
+                          onChange={(e) => updateRow(r.key, { literal: e.target.value })}
                         />
                       ) : (
                         <>
@@ -416,14 +430,14 @@ export default function Editor({ item, isNew, styleId, locale, onSave, onCancel,
                             aria-label={t("First and middle names")}
                             placeholder={t("First")}
                             value={r.given}
-                            onChange={(e) => setRows((rs) => rs.map((x) => (x.key === r.key ? { ...x, given: e.target.value } : x)))}
+                            onChange={(e) => updateRow(r.key, { given: e.target.value })}
                           />
                           <input
                             className="grow"
                             aria-label={t("Last name")}
                             placeholder={t("Last")}
                             value={r.family}
-                            onChange={(e) => setRows((rs) => rs.map((x) => (x.key === r.key ? { ...x, family: e.target.value } : x)))}
+                            onChange={(e) => updateRow(r.key, { family: e.target.value })}
                           />
                         </>
                       )}
@@ -433,14 +447,8 @@ export default function Editor({ item, isNew, styleId, locale, onSave, onCancel,
                         title={r.org ? t("Switch to a person") : t("Switch to an organization")}
                         aria-label={r.org ? t("Switch to a person") : t("Switch to an organization")}
                         onClick={() =>
-                          setRows((rs) =>
-                            rs.map((x) =>
-                              x.key === r.key
-                                ? x.org
-                                  ? { ...x, org: false, given: "", family: x.literal }
-                                  : { ...x, org: true, literal: [x.given, x.family].filter(Boolean).join(" ") }
-                                : x,
-                            ),
+                          updateRow(r.key, (x) =>
+                            x.org ? { org: false, given: "", family: x.literal } : { org: true, literal: [x.given, x.family].filter(Boolean).join(" ") },
                           )
                         }
                       >
@@ -451,10 +459,10 @@ export default function Editor({ item, isNew, styleId, locale, onSave, onCancel,
                     </div>
                   ))}
                   <div className="names-actions">
-                    <button type="button" className="link-btn" onClick={() => setRows((rs) => [...rs, { key: rowKey++, role: def.roles[0], org: false, given: "", family: "", literal: "", extra: {} }])}>
+                    <button type="button" className="link-btn" onClick={() => setRows((rs) => [...rs, newRow(def.roles[0])])}>
                       {t("Add person")}
                     </button>
-                    <button type="button" className="link-btn" onClick={() => setRows((rs) => [...rs, { key: rowKey++, role: def.roles[0], org: true, given: "", family: "", literal: "", extra: {} }])}>
+                    <button type="button" className="link-btn" onClick={() => setRows((rs) => [...rs, newRow(def.roles[0], true)])}>
                       {t("Add organization")}
                     </button>
                   </div>
@@ -465,7 +473,7 @@ export default function Editor({ item, isNew, styleId, locale, onSave, onCancel,
                 <details className="more">
                   <summary>{t("More fields")}</summary>
                   {EXTRA_FIELDS.map(field)}
-                  {leftovers.map((k) => field({ key: k, label: k.replace(/[-_]/g, " ").replace(/^./, (c) => c.toUpperCase()) }))}
+                  {leftovers.map((k) => field({ key: k, label: humanize(k) }))}
                 </details>
 
                 {warnings.length > 0 && (
