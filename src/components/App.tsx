@@ -7,6 +7,7 @@ import Editor from "./Editor";
 import Entry from "./Entry";
 import ExportPreview, { DEFAULT_PAPER, withPaper, type PaperSettings } from "./ExportPreview";
 import ImportDialog from "./ImportDialog";
+import ScanDialog, { canScan } from "./ScanDialog";
 import StylePicker from "./StylePicker";
 import ThemeToggle from "./ThemeToggle";
 import { copyRich, copyText } from "@/lib/clipboard";
@@ -114,6 +115,13 @@ export default function App() {
   const narrow = useNarrow();
   const [picker, setPicker] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const [scanOk, setScanOk] = useState(false);
+  useEffect(() => {
+    // Only phones and tablets: holding a book up to a laptop webcam is awkward.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setScanOk(canScan() && matchMedia("(pointer: coarse)").matches);
+  }, []);
   const [menu, setMenu] = useState<"project" | "export" | "move" | null>(null);
   const [intext, setIntext] = useState<string | null>(null);
   const [fresh, setFresh] = useState<string | null>(null);
@@ -279,6 +287,15 @@ export default function App() {
     setResults(null);
     setEditing({ item, isNew: true, initialKey: key });
   }
+
+  const closeScan = useCallback(() => setScanning(false), []);
+  const submitRef = useRef(submit);
+  submitRef.current = submit;
+  const onScanned = useCallback((isbn: string) => {
+    setScanning(false);
+    setQuery(isbn);
+    void submitRef.current(isbn);
+  }, []);
 
   async function submit(override?: string) {
     const q = (override ?? query).trim();
@@ -724,10 +741,13 @@ export default function App() {
               <span className="kbd-hint">Shift+Enter for several at once</span>
             )}
             <span className="spacer" />
-            <button type="button" className="link-btn" onClick={() => openType(modeInfo.manualKey)}>
-              Enter manually
+            <button type="button" className="link-btn" onClick={() => openType(modeInfo.manualKey)} aria-label="Enter manually">
+              {narrow ? "Manual" : "Enter manually"}
             </button>
-            <button type="button" className="link-btn" onClick={() => fileRef.current?.click()}>Upload PDF</button>
+            {scanOk && mode !== "preformatted" && (
+              <button type="button" className="link-btn" onClick={() => setScanning(true)} aria-label="Scan a book's barcode">{narrow ? "Scan" : "Scan book"}</button>
+            )}
+            <button type="button" className="link-btn" onClick={() => fileRef.current?.click()} aria-label="Upload PDF">{narrow ? "PDF" : "Upload PDF"}</button>
             <button type="button" className="link-btn" onClick={() => setImporting(true)}>Import</button>
             <input
               ref={fileRef}
@@ -993,6 +1013,8 @@ export default function App() {
       )}
 
       {importing && <ImportDialog onImport={doImport} onClose={() => setImporting(false)} />}
+
+      {scanning && <ScanDialog onIsbn={onScanned} onClose={closeScan} />}
 
       {incoming && (
         <div className="overlay">
