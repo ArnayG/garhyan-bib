@@ -64,6 +64,8 @@ const ORG_WEAK = new Set(["post", "bank", "trust", "fund", "union", "party", "co
 const ORG_ADJ_RE = /^(?:the\s+)?(?:world|national|international|american|european|british|royal|federal|general|global|united|canadian|australian|indian|chinese|japanese|german|french|african|asian|pacific|atlantic|northern|southern|eastern|western|central|new york|state|city|county|public|university)\s+\p{Lu}/iu;
 /** Single-token acronyms longer than the default limit that are well-known organizations. */
 const KNOWN_ACRONYMS = new Set(["UNESCO", "UNICEF", "UNHCR", "NAACP", "USAID", "INTERPOL", "EUROSTAT", "OPEC", "NATO", "IUPAC", "ASHRAE", "UNAIDS", "CERN", "IPCC"]);
+/** Acronyms that mark a multi-word name as an organization ("NASA JPL", "WHO Europe"). */
+const ORG_ACRONYMS = new Set(["NASA", "WHO", "CDC", "NIH", "FDA", "BBC", "CNN", "NPR", "PBS", "NBC", "CBS", "ABC", "IEEE", "ACM", "APA", "MLA", "AMA", "USDA", "EPA", "IMF", "OECD", "NHS", "UN", "EU"]);
 
 /** Known Mac- names that take an internal capital (vs Mace, Macy, Mack, Machado...). */
 const MAC_NAMES = new Set([
@@ -227,7 +229,7 @@ export function isOrganization(raw: string): boolean {
   if (/\s&\s/.test(s)) return true;
   if (ORG_ADJ_RE.test(s)) return true;
   // Multiple all-caps acronym tokens ("NASA JPL", "WHO Europe")
-  if (tokens.some((t) => /^\p{Lu}{3,}$/u.test(t) && (KNOWN_ACRONYMS.has(t) || ["NASA", "WHO", "CDC", "NIH", "FDA", "BBC", "CNN", "NPR", "PBS", "NBC", "CBS", "ABC", "IEEE", "ACM", "APA", "MLA", "AMA", "USDA", "EPA", "IMF", "OECD", "NHS", "UN", "EU"].includes(t)))) {
+  if (tokens.some((t) => /^\p{Lu}{3,}$/u.test(t) && (KNOWN_ACRONYMS.has(t) || ORG_ACRONYMS.has(t)))) {
     if (!isAllCaps(s)) return true;
   }
   const m = ORG_RE.exec(s);
@@ -291,7 +293,7 @@ export function parseName(raw: string): CslName {
   let s = stripDecorations(raw);
   if (!s) return { literal: raw.trim() };
   if (CJK_RE.test(s) && !/\s/.test(s)) return { literal: s };
-  if (isOrganization(s)) return { literal: s.replace(/^the\s+/i, (m) => m) };
+  if (isOrganization(s)) return { literal: s };
   s = fixNameCase(s);
 
   // --- "Family, Given[, Suffix]" ---
@@ -547,17 +549,23 @@ function givenCompatible(a?: string, b?: string): boolean {
 /** Remove duplicate names, keeping the first position and the fullest form ("J. Smith" + "John Smith"). */
 export function dedupeNames(names: CslName[]): CslName[] {
   const out: CslName[] = [];
+  const keys: string[] = []; // nameKey of each kept name
   for (const n of names) {
     if (!n || (!n.literal && !n.family && !n.given)) continue;
     const k = nameKey(n);
-    const idx = out.findIndex((o) => nameKey(o) === k && (k.startsWith("L:") || givenCompatible(o.given, n.given)));
+    let idx = -1;
+    for (let i = 0; i < out.length && idx < 0; i++) {
+      if (keys[i] === k && (k.startsWith("L:") || givenCompatible(out[i].given, n.given))) idx = i;
+    }
     if (idx < 0) {
       out.push(n);
+      keys.push(k);
       continue;
     }
     const o = out[idx];
     if ((n.given ?? "").replace(/[.\s]/g, "").length > (o.given ?? "").replace(/[.\s]/g, "").length) {
       out[idx] = { ...o, ...n };
+      keys[idx] = nameKey(out[idx]);
     }
   }
   return out;

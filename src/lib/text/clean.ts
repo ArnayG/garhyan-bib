@@ -110,7 +110,8 @@ function balanceTags(s: string): string {
   while ((m = re.exec(s))) {
     if (!m[1]) opens.push({ tag: m[2], idx: m.index, len: m[0].length });
     else {
-      const j = opens.map((o) => o.tag).lastIndexOf(m[2]);
+      let j = opens.length - 1;
+      while (j >= 0 && opens[j].tag !== m[2]) j--;
       if (j < 0) drop.push({ idx: m.index, len: m[0].length });
       else opens.splice(j, 1);
     }
@@ -151,6 +152,8 @@ function cleanString(key: string, v: string): string {
 }
 
 const SEP = "(?:\\s+[|\\-–—·•»:~/]\\s+|\\s*[|·•»]\\s*|\\s+::\\s+|:\\s+)";
+const SITE_SUFFIX_RE = new RegExp(`^(.*\\S)${SEP}([^|–—•»]{1,80})$`);
+const SITE_PREFIX_RE = new RegExp(`^([^|–—•»:]{1,80}?)${SEP}(.*\\S)$`);
 
 function compact(s: string): string {
   return normalizeTitleForCompare(s).replace(/\s+/g, "").replace(/^the/, "");
@@ -203,13 +206,13 @@ export function stripSiteName(title: string, names: string[], url?: string): str
   for (let pass = 0; pass < 3; pass++) {
     const before = t;
     // suffix
-    const sfx = t.match(new RegExp(`^(.*\\S)${SEP}([^|–—•»]{1,80})$`));
+    const sfx = t.match(SITE_SUFFIX_RE);
     if (sfx && sfx[1].trim().length >= 3 && isSiteSegment(sfx[2], known, dom)) {
       const isColon = /^\s*:/.test(t.slice(sfx[1].length));
       if (!isColon || known.some((n) => compact(n) === compact(sfx[2]))) t = sfx[1].trim();
     }
     // prefix
-    const pfx = t.match(new RegExp(`^([^|–—•»:]{1,80}?)${SEP}(.*\\S)$`));
+    const pfx = t.match(SITE_PREFIX_RE);
     if (t === before && pfx && pfx[2].trim().length >= 3 && isSiteSegment(pfx[1], known, dom)) t = pfx[2].trim();
     if (t === before) break;
   }
@@ -278,13 +281,15 @@ function cleanIssnField(v: string): string {
   return ok.length ? Array.from(new Set(ok)).join(" ") : v.trim();
 }
 
-const NAME_FIELDS = [
+/** CSL fields that hold name lists. */
+export const NAME_FIELDS = [
   "author", "editor", "translator", "director", "container-author", "collection-editor", "composer", "interviewer",
   "recipient", "reviewed-author", "performer", "producer", "illustrator", "editorial-director", "original-author",
   "chair", "compiler", "contributor", "curator", "executive-producer", "guest", "host", "narrator", "organizer",
   "script-writer", "series-creator",
 ];
-const DATE_FIELDS = ["issued", "accessed", "original-date", "event-date", "submitted", "available-date"];
+const NAME_FIELD_SET: ReadonlySet<string> = new Set(NAME_FIELDS);
+const DATE_FIELDS: ReadonlySet<string> = new Set(["issued", "accessed", "original-date", "event-date", "submitted", "available-date"]);
 
 function cleanName(n: CslName): CslName | undefined {
   if (!n || typeof n !== "object") return undefined;
@@ -373,10 +378,10 @@ function isEmpty(v: unknown): boolean {
 export function cleanItem(item: CslItem, ctx: CleanContext = {}): CslItem {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(item)) {
-    if (NAME_FIELDS.includes(k) && Array.isArray(v)) {
+    if (NAME_FIELD_SET.has(k) && Array.isArray(v)) {
       const names = (v as CslName[]).map(cleanName).filter((n): n is CslName => !!n);
       out[k] = dedupeNames(names);
-    } else if (DATE_FIELDS.includes(k)) {
+    } else if (DATE_FIELDS.has(k)) {
       out[k] = cleanDate(v);
     } else if (typeof v === "string") {
       out[k] = cleanString(k, v);

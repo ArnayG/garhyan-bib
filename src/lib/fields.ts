@@ -4,7 +4,7 @@
  */
 import type { CslType } from "./types";
 
-export type FieldKind = "text" | "long" | "date" | "number";
+type FieldKind = "text" | "long" | "date" | "number";
 export type FieldDef = { key: string; label: string; kind?: FieldKind; hint?: string };
 
 export type TypeDef = {
@@ -292,15 +292,26 @@ export const PREFORMATTED_KEY = "preformatted";
 
 export const TYPE_BY_KEY = new Map(TYPES.map((t) => [t.key, t]));
 
+/** Picker definitions sharing each CSL type, in TYPES order. */
+const TYPES_BY_CSL = new Map<string, TypeDef[]>();
+for (const t of TYPES) TYPES_BY_CSL.set(t.type, [...(TYPES_BY_CSL.get(t.type) ?? []), t]);
+
+type ItemLike = { type: string; [k: string]: unknown };
+
+/** True when the item holds every value of the definition's preset (always true without one). */
+export function presetMatches(def: TypeDef, item: ItemLike): boolean {
+  return !def.preset || Object.entries(def.preset).every(([k, v]) => item[k] === v);
+}
+
 /** The editor definition for an item: prefers a preset whose values match (e.g. genre "Press release"). */
-export function typeDefFor(item: { type: string; [k: string]: unknown }): TypeDef {
-  const matches = TYPES.filter((t) => t.type === item.type);
-  const preset = matches.find((t) => t.preset && Object.entries(t.preset).every(([k, v]) => item[k] === v));
+export function typeDefFor(item: ItemLike): TypeDef {
+  const matches = TYPES_BY_CSL.get(item.type) ?? [];
+  const preset = matches.find((t) => t.preset && presetMatches(t, item));
   return preset ?? matches.find((t) => t.key === t.type) ?? matches[0] ?? typeDef(item.type);
 }
 
 export function typeDef(type: string): TypeDef {
-  return TYPES.find((t) => t.key === type) ?? {
+  return TYPE_BY_KEY.get(type) ?? {
     key: type,
     type: type as CslType,
     label: type.replace(/[-_]/g, " "),
@@ -309,10 +320,10 @@ export function typeDef(type: string): TypeDef {
   };
 }
 
-/** Picker groups, most common first (like MyBib). */
+/** The editor's "Common" source types, most common first (like MyBib). */
 export const COMMON_KEYS = ["webpage", "article-journal", "book", "chapter", "article-newspaper", "motion_picture", "article-magazine", "report", "thesis", "post-weblog"];
 
-/** Groups for the "More" source picker. Keys missing here land in "Other". */
+/** Groups for the "More" source picker. Keys missing here land in the last group. */
 export const TYPE_GROUPS: { label: string; keys: string[] }[] = [
   { label: "Online", keys: ["webpage", "post-weblog", "post", "reddit", "tiktok", "ai-chat", "software", "dataset", "email"] },
   { label: "Articles and papers", keys: ["article-journal", "article-newspaper", "article-magazine", "paper-conference", "article", "thesis", "report", "press-release", "review", "review-book", "periodical", "figure"] },
@@ -379,4 +390,5 @@ export const TYPE_ALIASES: Record<string, string> = {
   personal_communication: "conversation personal",
 };
 
+/** Every CSL name variable the editor reads and writes. */
 export const NAME_ROLES = Object.keys(ROLE_LABELS);

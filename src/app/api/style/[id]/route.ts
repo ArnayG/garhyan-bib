@@ -12,6 +12,7 @@ import styleIndex from "../../../../../public/csl/index.json";
 
 const RAW = "https://raw.githubusercontent.com/citation-style-language/styles/master";
 const CACHE = "public, max-age=86400, s-maxage=604800, stale-while-revalidate=2592000";
+const FETCH_TIMEOUT_MS = 8000;
 
 type IndexRow = [id: string, title: string, dependent: 0 | 1, format: string, fields: string[]];
 let indexMap: Map<string, IndexRow> | null = null;
@@ -29,7 +30,7 @@ async function bundled(id: string, origin: string): Promise<string | null> {
     return await readFile(path.join(process.cwd(), "public/csl/styles", `${id}.csl`), "utf8");
   } catch {
     try {
-      const res = await fetch(new URL(`/csl/styles/${id}.csl`, origin));
+      const res = await fetch(new URL(`/csl/styles/${id}.csl`, origin), { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
       return res.ok ? await res.text() : null;
     } catch {
       return null;
@@ -38,7 +39,7 @@ async function bundled(id: string, origin: string): Promise<string | null> {
 }
 
 async function fetchCsl(p: string): Promise<string | null> {
-  const res = await fetch(`${RAW}/${p}.csl`, { next: { revalidate: 604800 } } as RequestInit);
+  const res = await fetch(`${RAW}/${p}.csl`, { next: { revalidate: 604800 }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) } as RequestInit);
   if (!res.ok) return null;
   const text = await res.text();
   return /<style\b/.test(text) ? text : null;

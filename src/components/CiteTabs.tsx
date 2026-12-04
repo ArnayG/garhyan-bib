@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { PREFORMATTED_KEY, TYPES, TYPE_ALIASES, TYPE_GROUPS, type TypeDef } from "@/lib/fields";
-import { translate, useLang, useT } from "@/lib/i18n";
+import { PREFORMATTED_KEY, TYPES, TYPE_ALIASES, TYPE_GROUPS } from "@/lib/fields";
+import { translate, useLang, useT, type Lang } from "@/lib/i18n";
 
 export type CiteMode = "auto" | "website" | "book" | "journal" | "preformatted";
 
@@ -53,31 +53,66 @@ export function rememberType(key: string) {
 
 type Entry = { key: string; label: string };
 const PRE: Entry = { key: PREFORMATTED_KEY, label: "Pre-formatted citation" };
-const BY_KEY = new Map<string, Entry>([...TYPES.map((t: TypeDef) => [t.key, { key: t.key, label: t.label }] as const), [PRE.key, PRE]]);
+const ENTRIES: Entry[] = [...TYPES.map((t) => ({ key: t.key, label: t.label })), PRE];
+const BY_KEY = new Map(ENTRIES.map((e) => [e.key, e]));
 
+/** TYPE_GROUPS with each key listed once; keys no group lists, then "Pre-formatted", go in the last group. */
 const GROUPS: { label: string; items: Entry[] }[] = (() => {
   const seen = new Set<string>();
-  const groups = TYPE_GROUPS.map((g) => ({
-    label: g.label,
-    items: g.keys.map((k) => BY_KEY.get(k)).filter((e): e is Entry => !!e && !seen.has(e.key) && !!seen.add(e.key)),
-  }));
-  const other = TYPES.filter((t) => !seen.has(t.key)).map((t) => BY_KEY.get(t.key)!);
-  const last = groups[groups.length - 1];
-  last.items.push(...other, PRE);
+  const groups = TYPE_GROUPS.map((g) => {
+    const items: Entry[] = [];
+    for (const k of g.keys) {
+      const e = BY_KEY.get(k);
+      if (e && !seen.has(k)) {
+        seen.add(k);
+        items.push(e);
+      }
+    }
+    return { label: g.label, items };
+  });
+  groups[groups.length - 1].items.push(...TYPES.filter((t) => !seen.has(t.key)).map((t) => BY_KEY.get(t.key)!), PRE);
   return groups;
 })();
+const GROUPED: Entry[] = GROUPS.flatMap((g) => g.items);
 
 /** Lowercase and strip accents so "articulo" finds "Artículo". */
 const fold = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
-/** Matches the English label and aliases, and the translated label when one is shown. */
-function matches(e: Entry, q: string, shown: string): number {
-  const labels = [...new Set([fold(shown), fold(e.label)])];
-  const words = `${labels.join(" ")} ${e.key.replace(/[-_]/g, " ")} ${TYPE_ALIASES[e.key] ?? ""}`.toLowerCase();
-  const parts = fold(q).split(/\s+/).filter(Boolean);
-  if (!parts.every((p) => words.includes(p))) return 0;
-  if (labels.some((l) => l.startsWith(parts[0]))) return 3;
-  if (labels.some((l) => l.split(/[^\p{L}\p{N}]+/u).some((w) => w.startsWith(parts[0])))) return 2;
+const WORD_BREAK = /[^\p{L}\p{N}]+/u;
+
+/** Search words that don't depend on the language: the key's words and the aliases. */
+const KEY_WORDS = new Map(ENTRIES.map((e) => [e.key, `${e.key.replace(/[-_]/g, " ")} ${TYPE_ALIASES[e.key] ?? ""}`]));
+
+type Indexed = { e: Entry; shown: string; labels: string[]; labelWords: string[][]; words: string };
+
+const INDEXES = new Map<Lang, Indexed[]>();
+
+/** Search index for one language (built on first search): the English label, key and aliases, plus the translated label shown. */
+function indexFor(lang: Lang): Indexed[] {
+  let index = INDEXES.get(lang);
+  if (!index) INDEXES.set(lang, (index = buildIndex(lang)));
+  return index;
+}
+
+function buildIndex(lang: Lang): Indexed[] {
+  return ENTRIES.map((e) => {
+    const shown = translate(lang, e.label);
+    const labels = [...new Set([fold(shown), fold(e.label)])];
+    return {
+      e,
+      shown,
+      labels,
+      labelWords: labels.map((l) => l.split(WORD_BREAK)),
+      words: `${labels.join(" ")} ${KEY_WORDS.get(e.key)}`.toLowerCase(),
+    };
+  });
+}
+
+/** 0 unless every query word appears; then 3 for a label prefix, 2 for a label word prefix, else 1. */
+function score(x: Indexed, parts: string[]): number {
+  if (!parts.every((p) => x.words.includes(p))) return 0;
+  if (x.labels.some((l) => l.startsWith(parts[0]))) return 3;
+  if (x.labelWords.some((ws) => ws.some((w) => w.startsWith(parts[0])))) return 2;
   return 1;
 }
 
@@ -103,17 +138,19 @@ export default function CiteTabs({ mode, onMode, onPickType }: Props) {
   }, [open]);
 
   const flat = useMemo(() => {
-    if (!q.trim()) return null;
-    const all = [...BY_KEY.values()];
-    return all
-      .map((e) => ({ e, s: matches(e, q.trim(), translate(lang, e.label)) }))
-      .filter((x) => x.s > 0)
-      .sort((a, b) => b.s - a.s || translate(lang, a.e.label).localeCompare(translate(lang, b.e.label)))
-      .map((x) => x.e);
+    const query = q.trim();
+    if (!query) return null;
+    const parts = fold(query).split(/\s+/).filter(Boolean);
+    return indexFor(lang)
+      .map((x) => ({ x, s: score(x, parts) }))
+      .filter((r) => r.s > 0)
+      .sort((a, b) => b.s - a.s || a.x.shown.localeCompare(b.x.shown))
+      .map((r) => r.x.e);
   }, [q, lang]);
 
-  const recentEntries = recent.map((k) => BY_KEY.get(k)).filter((e): e is Entry => !!e);
-  const order: Entry[] = flat ?? [...recentEntries, ...GROUPS.flatMap((g) => g.items)];
+  const recentEntries = useMemo(() => recent.map((k) => BY_KEY.get(k)).filter((e): e is Entry => !!e), [recent]);
+  // Keyboard order: everything listed, top to bottom.
+  const order: Entry[] = flat ?? [...recentEntries, ...GROUPED];
 
   function pick(key: string) {
     rememberType(key);
@@ -130,7 +167,7 @@ export default function CiteTabs({ mode, onMode, onPickType }: Props) {
       const room = window.innerHeight - top - 16;
       if (window.innerWidth > 560 && room < 360) {
         window.scrollBy({ top: 360 - room, behavior: "smooth" });
-        setMaxH(Math.min(600, 360));
+        setMaxH(360);
       } else setMaxH(window.innerWidth > 560 ? Math.min(600, room) : undefined);
       setRecent(readRecent());
       setQ("");
@@ -171,9 +208,9 @@ export default function CiteTabs({ mode, onMode, onPickType }: Props) {
         ))}
       </div>
       <button type="button" className={`tab more${open ? " on" : ""}`} aria-haspopup="listbox" aria-expanded={open} onClick={toggle}>
-          <span>{t("More")}</span>
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" className="chev"><path d="M6 9l6 6 6-6" /></svg>
-        </button>
+        <span>{t("More")}</span>
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" className="chev"><path d="M6 9l6 6 6-6" /></svg>
+      </button>
 
       {open && (
         <div className="type-panel" style={maxH ? { maxHeight: maxH } : undefined} onKeyDown={(e) => {

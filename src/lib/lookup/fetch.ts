@@ -18,13 +18,15 @@ import net from "node:net";
 import zlib from "node:zlib";
 import type { Readable } from "node:stream";
 
-export const USER_AGENT = "BibCitationBot/1.0 (+https://bib.garhyan.com)";
+const USER_AGENT = "BibCitationBot/1.0 (+https://bib.garhyan.com)";
 /** Browser-compatible form of the same identity, used when fetching web pages. */
-export const PAGE_USER_AGENT = "Mozilla/5.0 (compatible; BibCitationBot/1.0; +https://bib.garhyan.com)";
+const PAGE_USER_AGENT = "Mozilla/5.0 (compatible; BibCitationBot/1.0; +https://bib.garhyan.com)";
 
-export const DEFAULT_TIMEOUT_MS = 6000;
-export const MAX_BODY_BYTES = 2.5 * 1024 * 1024;
-export const MAX_REDIRECTS = 5;
+const DEFAULT_TIMEOUT_MS = 6000;
+const MAX_BODY_BYTES = 2.5 * 1024 * 1024;
+const MAX_REDIRECTS = 5;
+/** Media bodies are never parsed (only their headers matter), so read just a little. */
+const MAX_MEDIA_BYTES = 64 * 1024;
 
 /* ------------------------------------------------------------------ */
 /* Trusted API requests                                                */
@@ -53,8 +55,8 @@ async function apiRequest(url: string, opts: ApiOptions = {}): Promise<Response 
   }
 }
 
-/** GET JSON from a trusted API. Never throws. */
-export async function apiJson<T = unknown>(url: string, opts: ApiOptions = {}): Promise<ApiResult<T>> {
+/** GET a trusted API and parse the body; non-2xx, network and parse failures give ok: false. Never throws. */
+async function apiGet<T>(url: string, opts: ApiOptions, parse: (text: string) => T): Promise<ApiResult<T>> {
   const res = await apiRequest(url, opts);
   if (!res) return { ok: false, status: 0 };
   if (!res.ok) {
@@ -62,26 +64,20 @@ export async function apiJson<T = unknown>(url: string, opts: ApiOptions = {}): 
     return { ok: false, status: res.status, url: res.url };
   }
   try {
-    const text = await res.text();
-    return { ok: true, status: res.status, data: JSON.parse(text) as T, url: res.url };
+    return { ok: true, status: res.status, data: parse(await res.text()), url: res.url };
   } catch {
     return { ok: false, status: res.status, url: res.url };
   }
 }
 
+/** GET JSON from a trusted API. Never throws. */
+export function apiJson<T = unknown>(url: string, opts: ApiOptions = {}): Promise<ApiResult<T>> {
+  return apiGet(url, opts, (text) => JSON.parse(text) as T);
+}
+
 /** GET text from a trusted API. Never throws. */
-export async function apiText(url: string, opts: ApiOptions = {}): Promise<ApiResult<string>> {
-  const res = await apiRequest(url, opts);
-  if (!res) return { ok: false, status: 0 };
-  if (!res.ok) {
-    res.body?.cancel().catch(() => {});
-    return { ok: false, status: res.status, url: res.url };
-  }
-  try {
-    return { ok: true, status: res.status, data: await res.text(), url: res.url };
-  } catch {
-    return { ok: false, status: res.status, url: res.url };
-  }
+export function apiText(url: string, opts: ApiOptions = {}): Promise<ApiResult<string>> {
+  return apiGet(url, opts, (text) => text);
 }
 
 /* ------------------------------------------------------------------ */
@@ -101,7 +97,8 @@ function v4ToInt(ip: string): number | undefined {
   return n;
 }
 
-const V4_BLOCKS: [string, number][] = [
+/** Blocked IPv4 ranges as [first, end) integer pairs. */
+const V4_BLOCKS: [number, number][] = ([
   ["0.0.0.0", 8], // "this" network
   ["10.0.0.0", 8], // private
   ["100.64.0.0", 10], // CGNAT
@@ -117,17 +114,15 @@ const V4_BLOCKS: [string, number][] = [
   ["203.0.113.0", 24], // TEST-NET-3
   ["224.0.0.0", 4], // multicast
   ["240.0.0.0", 4], // reserved + broadcast
-];
+] as [string, number][]).map(([base, bits]) => {
+  const start = v4ToInt(base)!;
+  return [start, start + 2 ** (32 - bits)];
+});
 
 function isBlockedV4(ip: string): boolean {
   const n = v4ToInt(ip);
   if (n === undefined) return true;
-  for (const [base, bits] of V4_BLOCKS) {
-    const b = v4ToInt(base)!;
-    const size = 2 ** (32 - bits);
-    if (n >= b && n < b + size) return true;
-  }
-  return false;
+  return V4_BLOCKS.some(([start, end]) => n >= start && n < end);
 }
 
 /** Expand an IPv6 address to 8 16-bit groups (handles "::" and a dotted IPv4 tail). */
@@ -291,11 +286,10 @@ export type SafeFetchOptions = {
   maxBytes?: number;
   maxRedirects?: number;
   headers?: Record<string, string>;
-  /** Stop reading after this many bytes when the response is not HTML/XML/JSON/PDF (we still return headers). */
   test?: SafeFetchTestOverrides;
 };
 
-export const BROWSER_HEADERS: Record<string, string> = {
+const BROWSER_HEADERS: Record<string, string> = {
   "User-Agent": PAGE_USER_AGENT,
   Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,application/pdf;q=0.8,*/*;q=0.7",
   "Accept-Language": "en-US,en;q=0.9",
@@ -304,7 +298,7 @@ export const BROWSER_HEADERS: Record<string, string> = {
   "Upgrade-Insecure-Requests": "1",
 };
 
-type Hop = { status: number; headers: http.IncomingHttpHeaders; stream: Readable; raw: http.IncomingMessage };
+type Hop = { status: number; headers: http.IncomingHttpHeaders; stream: http.IncomingMessage };
 
 function requestOnce(u: URL, headers: Record<string, string>, signal: AbortSignal, t?: SafeFetchTestOverrides): Promise<Hop> {
   return new Promise((resolve, reject) => {
@@ -320,7 +314,7 @@ function requestOnce(u: URL, headers: Record<string, string>, signal: AbortSigna
         agent: false,
       },
       (res) => {
-        resolve({ status: res.statusCode ?? 0, headers: res.headers, stream: res, raw: res });
+        resolve({ status: res.statusCode ?? 0, headers: res.headers, stream: res });
       },
     );
     req.on("error", (err: NodeJS.ErrnoException) => {
@@ -421,8 +415,8 @@ export async function safeFetch(input: string, opts: SafeFetchOptions = {}): Pro
       }
       const loc = res.headers.location;
       if (res.status >= 300 && res.status < 400 && loc) {
-        res.raw.resume();
-        res.raw.destroy();
+        res.stream.resume();
+        res.stream.destroy();
         if (hop >= maxRedirects) throw new SafeFetchError("too_many_redirects", "That link redirects too many times.");
         let next: URL;
         try {
@@ -435,12 +429,14 @@ export async function safeFetch(input: string, opts: SafeFetchOptions = {}): Pro
         continue;
       }
       const flat = flattenHeaders(res.headers);
-      const { body, truncated } = await readCapped(decodeStream(res), maxBytes, controller.signal);
+      const contentType = (flat["content-type"] ?? "").toLowerCase();
+      const cap = /^(image|audio|video|font)\//.test(contentType) ? Math.min(maxBytes, MAX_MEDIA_BYTES) : maxBytes;
+      const { body, truncated } = await readCapped(decodeStream(res), cap, controller.signal);
       return {
         url: current.href,
         status: res.status,
         headers: flat,
-        contentType: (flat["content-type"] ?? "").toLowerCase(),
+        contentType,
         body,
         truncated,
         redirects,

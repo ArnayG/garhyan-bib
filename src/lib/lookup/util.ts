@@ -1,6 +1,6 @@
 /** Shared helpers for building CSL items from provider data. */
 import type { CslDate, CslItem, CslName, CslType } from "../types";
-import { cleanItem, type CleanContext } from "../text/clean";
+import { cleanItem, NAME_FIELDS, type CleanContext } from "../text/clean";
 import { parseDate } from "../text/dates";
 import { isShouting, toTitleCase } from "../text/casing";
 import { decodeEntities } from "./html";
@@ -128,8 +128,6 @@ function tidyNames(list: unknown): CslName[] | undefined {
   }
   return out.length ? out : undefined;
 }
-
-const NAME_FIELDS = ["author", "editor", "translator", "director", "container-author", "collection-editor", "composer", "interviewer", "recipient", "reviewed-author", "performer", "producer", "chair", "compiler", "contributor", "curator", "editorial-director", "executive-producer", "guest", "host", "illustrator", "narrator", "organizer", "original-author", "script-writer", "series-creator"];
 
 /** Final pass for every item we return: id, valid type, tidy fields, cleanItem. */
 export function finalize(item: Partial<CslItem>, ctx: CleanContext = {}): CslItem {

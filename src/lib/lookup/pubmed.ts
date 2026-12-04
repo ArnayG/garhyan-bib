@@ -27,7 +27,7 @@ export function fixPubmedTitle(s: string | undefined): string | undefined {
 
 type NcbiCsl = Partial<CslItem> & { status?: string; message?: string };
 
-export function normalizePubmedCsl(r: NcbiCsl): Partial<CslItem> {
+function normalizePubmedCsl(r: NcbiCsl): Partial<CslItem> {
   const item: Partial<CslItem> = {};
   for (const k of ["type", "author", "editor", "issued", "volume", "issue", "page", "DOI", "PMID", "PMCID", "ISSN", "container-title-short", "language", "abstract", "number", "publisher"]) {
     if (r[k] != null) item[k] = r[k];

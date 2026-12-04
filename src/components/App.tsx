@@ -4,8 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AccountDialog from "./AccountDialog";
 import CiteTabs, { MODES, type CiteMode } from "./CiteTabs";
 import Editor from "./Editor";
-import Entry from "./Entry";
-import ExportPreview, { DEFAULT_PAPER, withPaper, type PaperSettings } from "./ExportPreview";
+import ExportPreview, { withPaper } from "./ExportPreview";
 import EmojiDialog from "./EmojiDialog";
 import FolderDialog from "./FolderDialog";
 import ImportDialog from "./ImportDialog";
@@ -13,76 +12,45 @@ import ScanDialog, { canScan } from "./ScanDialog";
 import StylePicker from "./StylePicker";
 import LangSwitch from "./LangSwitch";
 import ThemeToggle from "./ThemeToggle";
+import EntryRow from "./app/EntryRow";
+import FolderItems from "./app/FolderItems";
+import IncomingDialog from "./app/IncomingDialog";
+import { useFileDrop, useMediaQuery, useOpenFolders, usePaper, useSignInResult, useStableHandlers, useToast } from "./app/hooks";
+import { KIND_LABEL, authorsLine, download, lookup, newItems, safeName, year } from "./app/util";
 import { copyRich, copyText } from "@/lib/clipboard";
 import { PREFORMATTED_KEY, TYPES, typeDefFor } from "@/lib/fields";
 import { uid, useLibrary } from "@/lib/store";
-import { itemWarnings } from "@/lib/text/clean";
+import { itemWarnings, type FieldWarning } from "@/lib/text/clean";
 import { findDuplicate } from "@/lib/text/dedupe";
 import { detectIdentifier } from "@/lib/text/identifiers";
-import { formatName } from "@/lib/text/names";
-import { allFolders, folderTree, type FolderNode } from "@/lib/folders";
+import { allFolders, folderTree } from "@/lib/folders";
 import { backupJson, linkToProject, parseBackup, projectToLink, type Transferred } from "@/lib/transfer";
-import type { CslItem, IdentifierKind, LookupResponse, Source } from "@/lib/types";
+import type { CslItem, Source } from "@/lib/types";
+import type { RenderedEntry } from "@/lib/useEngine";
 import { translate, useLang } from "@/lib/i18n";
 import { useAccount } from "@/lib/useAccount";
 import { useEngine } from "@/lib/useEngine";
 
-const KIND_LABEL: Record<IdentifierKind, string> = {
-  doi: "DOI", isbn: "ISBN", pmid: "PubMed ID", pmcid: "PubMed Central ID", arxiv: "arXiv ID",
-  url: "Link", issn: "ISSN", search: "Search",
-};
-
-type Toast = { msg: string; undo?: () => void } | null;
 type Results = { query: string; items: CslItem[]; providers: string[] } | null;
 
-/** True on phone-width screens (for shorter placeholder text). */
-function useNarrow(query = "(max-width: 560px)"): boolean {
-  const [narrow, setNarrow] = useState(false);
-  useEffect(() => {
-    const mq = window.matchMedia(query);
-    const on = () => setNarrow(mq.matches);
-    on();
-    mq.addEventListener("change", on);
-    return () => mq.removeEventListener("change", on);
-  }, [query]);
-  return narrow;
+const NO_SOURCES: Source[] = [];
+const NO_ENTRIES: RenderedEntry[] = [];
+const NO_WARNINGS: FieldWarning[] = [];
+
+/** Field warnings per CSL object. Items are replaced, never mutated, so this stays correct and keeps row props stable. */
+const warningCache = new WeakMap<CslItem, FieldWarning[]>();
+function warningsFor(csl: CslItem): FieldWarning[] {
+  if (typeof csl._preformatted === "string") return NO_WARNINGS;
+  let w = warningCache.get(csl);
+  if (!w) warningCache.set(csl, (w = itemWarnings(csl)));
+  return w;
 }
 
-function year(item: CslItem): string {
-  const y = item.issued?.["date-parts"]?.[0]?.[0];
-  return y ? String(y) : "";
-}
+const isTextField = (el: HTMLElement) => /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable;
 
-function authorsLine(item: CslItem): string {
-  const names = (item.author ?? item.editor ?? []).map((n) => formatName(n)).filter(Boolean);
-  if (names.length > 3) return `${names.slice(0, 3).join(", ")} et al.`;
-  return names.join(", ");
-}
-
-async function lookup(q: string): Promise<LookupResponse> {
-  try {
-    const r = await fetch(`/api/lookup?q=${encodeURIComponent(q)}`);
-    const data = (await r.json()) as LookupResponse;
-    return data;
-  } catch {
-    return { kind: "search", items: [], error: "Couldn't reach the lookup service. Check your connection and try again." };
-  }
-}
-
-async function download(data: Blob | string, filename: string, mime: string) {
-  const blob = typeof data === "string" ? new Blob([data], { type: mime }) : data;
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-function safeName(s: string) {
-  return s.replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "-") || "bibliography";
+/** Starts loading the citation engine as soon as someone is about to add a source. */
+function warmEngine() {
+  void import("@/lib/cite/engine");
 }
 
 export default function App() {
@@ -91,29 +59,19 @@ export default function App() {
   const t = useCallback((en: string, vars?: Record<string, string | number>) => translate(lang, en, vars), [lang]);
   const lib = useLibrary();
   /** The starter project's built-in name shows in the chosen language; names people type are left alone. */
-  const pname = (name: string) => (name === "My bibliography" ? t("My bibliography") : name);
+  const pname = useCallback((name: string) => (name === "My bibliography" ? t("My bibliography") : name), [t]);
   const account = useAccount(lib);
+  const { toast, showToast, hideToast } = useToast();
+  const [paper, setPaper] = usePaper();
+  const [openFolders, toggleFolder] = useOpenFolders();
+  const project = lib.project;
+  const sources = project?.sources ?? NO_SOURCES;
+  const items = useMemo(() => sources.map((s) => s.csl), [sources]);
+  const { engine, bib, error: engineError, loading } = useEngine(project?.styleId, project?.locale, items);
+
   const [accountOpen, setAccountOpen] = useState(false);
   const [preview, setPreview] = useState(false);
   const [sel, setSel] = useState<{ pid: string; ids: string[]; last?: string }>({ pid: "", ids: [] });
-  const [paper, setPaperState] = useState<PaperSettings>(DEFAULT_PAPER);
-  useEffect(() => {
-    try {
-      const v = JSON.parse(localStorage.getItem("bib:paper") ?? "null");
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- read once after mount (localStorage isn't available during SSR)
-      if (v && typeof v.font === "string") setPaperState({ ...DEFAULT_PAPER, ...v });
-    } catch {}
-  }, []);
-  const setPaper = (p: PaperSettings) => {
-    setPaperState(p);
-    try {
-      localStorage.setItem("bib:paper", JSON.stringify(p));
-    } catch {}
-  };
-  const project = lib.project;
-  const items = useMemo(() => project?.sources.map((s) => s.csl) ?? [], [project?.sources]);
-  const { engine, bib, error: engineError, loading } = useEngine(project?.styleId, project?.locale, items);
-
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<string | null>(null);
@@ -122,158 +80,77 @@ export default function App() {
   const [editing, setEditing] = useState<{ item: CslItem; isNew: boolean; initialKey?: string } | null>(null);
   const [mode, setMode] = useState<CiteMode>("auto");
   const modeInfo = MODES.find((m) => m.mode === mode) ?? MODES[0];
-  const narrow = useNarrow();
-  // The smallest phones get the shortest placeholder so it fits on one line.
-  const tiny = useNarrow("(max-width: 380px)");
+  // Phones get shorter placeholder text; the smallest get the shortest so it fits on one line.
+  const narrow = useMediaQuery("(max-width: 560px)");
+  const tiny = useMediaQuery("(max-width: 380px)");
   const [picker, setPicker] = useState(false);
   const [importing, setImporting] = useState(false);
   const [scanning, setScanning] = useState(false);
-  const [scanOk, setScanOk] = useState(false);
-  useEffect(() => {
-    // Only phones and tablets: holding a book up to a laptop webcam is awkward.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setScanOk(canScan() && matchMedia("(pointer: coarse)").matches);
-  }, []);
   const [menu, setMenu] = useState<"project" | "export" | "move" | null>(null);
   const [intext, setIntext] = useState<string | null>(null);
   const [fresh, setFresh] = useState<string | null>(null);
-  const [toast, setToast] = useState<Toast>(null);
   const [incoming, setIncoming] = useState<Transferred | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
   /** Folder dialog: put the current project in a folder, or rename a folder. */
   const [folderEdit, setFolderEdit] = useState<{ kind: "project" } | { kind: "folder"; path: string } | null>(null);
-  const [openFolders, setOpenFolders] = useState<Set<string>>(() => new Set());
+  const [can, setCan] = useState({ paste: false, scan: false });
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem("bib:open-folders");
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      if (raw) setOpenFolders(new Set(JSON.parse(raw) as string[]));
-    } catch {}
+    // Feature checks after mount. Scanning is only offered on phones and tablets:
+    // holding a book up to a laptop webcam is awkward.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setCan({ paste: !!navigator.clipboard?.readText, scan: canScan() && matchMedia("(pointer: coarse)").matches });
   }, []);
-  const toggleFolder = (path: string) =>
-    setOpenFolders((prev) => {
-      const next = new Set(prev);
-      if (next.has(path)) next.delete(path);
-      else next.add(path);
-      try {
-        localStorage.setItem("bib:open-folders", JSON.stringify([...next]));
-      } catch {}
-      return next;
-    });
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const [dragging, setDragging] = useState(false);
-  const [canPaste, setCanPaste] = useState(false);
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- feature check after mount
-    setCanPaste(typeof navigator !== "undefined" && !!navigator.clipboard?.readText);
-  }, []);
-  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const showToast = useCallback((msg: string, undo?: () => void) => {
-    setToast({ msg, undo });
-    if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), undo ? 7000 : 2600);
-  }, []);
+  // Heading per manual: APA's is bold; it's centered in every style.
+  const styleId = project?.styleId;
+  const rendered = useMemo(
+    () => (bib && styleId !== undefined ? { ...bib, titleStyle: { bold: /^apa/.test(styleId), align: "center" as const } } : bib),
+    [bib, styleId],
+  );
+  const entries = rendered?.entries ?? NO_ENTRIES;
+  const numeric = !!rendered?.format.secondFieldAlign;
 
-  // Back from "Sign in with Google".
-  useEffect(() => {
-    const q = new URLSearchParams(location.search);
-    const err = q.get("auth_error");
-    if (!err && !q.has("signed_in")) return;
-    const why: Record<string, string> = {
-      cancelled: t("Google sign-in was cancelled."),
-      expired: t("That sign-in link expired. Try again."),
-      state: t("Sign-in didn't finish in this browser. Try again."),
-      busy: t("Too many sign-in attempts. Wait a few minutes."),
-      unavailable: t("Google sign-in isn't available right now."),
-    };
-    const timer = setTimeout(() => {
-      showToast(err ? why[err] ?? t("Google sign-in failed. Try again.") : t("Signed in with Google. Your projects are synced."));
-      q.delete("auth_error");
-      q.delete("signed_in");
-      const rest = q.toString();
-      history.replaceState(null, "", location.pathname + (rest ? `?${rest}` : "") + location.hash);
-    }, 0);
-    return () => clearTimeout(timer);
-  }, [showToast, t]);
+  /** Lookups over the project's sources, rebuilt only when the sources or the rendered list change. */
+  const view = useMemo(() => {
+    const index = new Map(sources.map((s, i) => [s.id, i]));
+    const listed = new Set(entries.map((e) => e.id));
+    // Sources the style leaves out of the bibliography (it cites them only in notes or the text).
+    const unlisted = sources.filter((s) => !listed.has(s.id));
+    // Display order, used for select-all and shift-click ranges.
+    const orderIds = [...entries.map((e) => e.id), ...unlisted.map((s) => s.id)];
+    return { index, unlisted, orderIds };
+  }, [sources, entries]);
+  const omitted = rendered ? view.unlisted : NO_SOURCES;
+  // Omitted sources show their in-text citation instead ("" if it can't be made).
+  const omittedHtml = useMemo(
+    () =>
+      omitted.map((src) => {
+        try {
+          return engine?.citation([{ id: src.id }], engine.info.class === "note" ? "note" : "parenthetical").html ?? "";
+        } catch {
+          return "";
+        }
+      }),
+    [engine, omitted],
+  );
 
-  // Drop PDFs or reference files anywhere on the page.
-  const filesRef = useRef<(f: File[]) => void>(() => {});
-  useEffect(() => {
-    filesRef.current = (f) => void handleFiles(f);
-  });
-  useEffect(() => {
-    let depth = 0;
-    const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes("Files");
-    const enter = (e: DragEvent) => { if (!hasFiles(e)) return; depth++; setDragging(true); };
-    const leave = (e: DragEvent) => { if (!hasFiles(e)) return; depth = Math.max(0, depth - 1); if (!depth) setDragging(false); };
-    const over = (e: DragEvent) => { if (hasFiles(e)) e.preventDefault(); };
-    const drop = (e: DragEvent) => {
-      if (!hasFiles(e)) return;
-      e.preventDefault();
-      depth = 0;
-      setDragging(false);
-      filesRef.current(Array.from(e.dataTransfer?.files ?? []));
-    };
-    window.addEventListener("dragenter", enter);
-    window.addEventListener("dragleave", leave);
-    window.addEventListener("dragover", over);
-    window.addEventListener("drop", drop);
-    return () => {
-      window.removeEventListener("dragenter", enter);
-      window.removeEventListener("dragleave", leave);
-      window.removeEventListener("dragover", over);
-      window.removeEventListener("drop", drop);
-    };
-  }, []);
-
-  // A project shared through a transfer link.
-  useEffect(() => {
-    if (!location.hash.includes("p=")) return;
-    linkToProject(location.hash).then((p) => {
-      if (p) setIncoming(p);
-      history.replaceState(null, "", location.pathname + location.search);
-    });
-  }, []);
-
-  const undoRef = useRef(() => {});
-  const redoRef = useRef(() => {});
-  useEffect(() => {
-    undoRef.current = () => { if (lib.canUndo) { lib.undo(); showToast(t("Undone.")); } };
-    redoRef.current = () => { if (lib.canRedo) { lib.redo(); showToast(t("Redone.")); } };
-  });
-
-  // "/" focuses the add bar, like most search boxes.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const el = e.target as HTMLElement;
-      if (e.key === "/" && !/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) && !el.isContentEditable) {
-        e.preventDefault();
-        inputRef.current?.focus();
-      }
-      if (e.key === "Escape") setMenu(null);
-      // Ctrl/Cmd+Z undoes the last change to the library; text fields keep their own undo.
-      const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable;
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && !typing && !document.querySelector(".overlay")) {
-        const k = e.key.toLowerCase();
-        if (k === "z" && !e.shiftKey) { e.preventDefault(); undoRef.current(); }
-        else if ((k === "z" && e.shiftKey) || k === "y") { e.preventDefault(); redoRef.current(); }
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-
-  useEffect(() => {
-    if (!menu) return;
-    const close = (e: MouseEvent) => {
-      if (!(e.target as HTMLElement).closest(".menu-wrap")) setMenu(null);
-    };
-    document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
-  }, [menu]);
+  const projectId = project?.id;
+  const selected = useMemo(
+    () => new Set(projectId && sel.pid === projectId ? sel.ids.filter((id) => view.index.has(id)) : []),
+    [projectId, sel, view],
+  );
+  const allSelected = useMemo(() => view.orderIds.length > 0 && view.orderIds.every((id) => selected.has(id)), [view, selected]);
+  // Copy and export act on the selection when there is one.
+  const scoped = useMemo(
+    () => (rendered && selected.size ? { ...rendered, entries: rendered.entries.filter((e) => selected.has(e.id)) } : rendered),
+    [rendered, selected],
+  );
+  const exportBib = useMemo(() => (scoped ? withPaper(scoped, paper) : scoped), [scoped, paper]);
+  const exportItems = useMemo(() => (selected.size ? items.filter((it) => selected.has(it.id)) : items), [items, selected]);
+  const styleLabel = engine?.info.title ?? project?.styleId ?? "";
 
   const highlight = useCallback((id: string) => {
     setFresh(id);
@@ -281,48 +158,46 @@ export default function App() {
     setTimeout(() => setFresh((f) => (f === id ? null : f)), 2400);
   }, []);
 
-  const addOne = useCallback(
-    (item: CslItem, origin: Source["origin"]) => {
-      const dup = findDuplicate(item, items);
-      if (dup) {
-        showToast(t("That source is already in this bibliography."));
-        highlight(dup);
-        return null;
-      }
-      const [id] = lib.addItems([item], origin);
-      highlight(id);
-      return id;
-    },
-    [items, lib, showToast, highlight, t],
-  );
+  async function copyWithToast(html: string, text: string, okMsg: string) {
+    const ok = await copyRich(html, text);
+    showToast(ok ? okMsg : t("Couldn't copy."));
+  }
 
+  function addOne(item: CslItem, origin: Source["origin"]) {
+    const dup = findDuplicate(item, items);
+    if (dup) {
+      showToast(t("That source is already in this bibliography."));
+      highlight(dup);
+      return null;
+    }
+    const [id] = lib.addItems([item], origin);
+    highlight(id);
+    return id;
+  }
+
+  /** Looks up several lines, four at a time, and adds what was found (skipping duplicates). */
   async function runBatch(lines: string[]) {
-    let added = 0;
-    const failed: string[] = [];
     const queue = lines.slice();
     const found: CslItem[] = [];
+    const failed: string[] = [];
     let done = 0;
-    setProgress(t("Looking up {done} of {total}…", { done: 0, total: lines.length }));
+    const report = () => setProgress(t("Looking up {done} of {total}…", { done, total: lines.length }));
+    report();
     const worker = async () => {
       while (queue.length) {
         const line = queue.shift()!;
         const res = await lookup(line);
         done++;
-        setProgress(t("Looking up {done} of {total}…", { done, total: lines.length }));
-        if (res.items?.length && res.kind !== "search") found.push(res.items[0]);
-        else if (res.items?.length && res.kind === "search") found.push(res.items[0]);
+        report();
+        if (res.items?.length) found.push(res.items[0]);
         else failed.push(line);
       }
     };
     await Promise.all([worker(), worker(), worker(), worker()]);
-    const fresh: CslItem[] = [];
-    for (const it of found) if (!findDuplicate(it, [...items, ...fresh])) fresh.push(it);
-    if (fresh.length) {
-      lib.addItems(fresh, "import");
-      added = fresh.length;
-    }
+    const added = newItems(found, items);
+    if (added.length) lib.addItems(added, "import");
     setProgress(null);
-    return { added, failed };
+    return { added: added.length, failed };
   }
 
   function openType(key: string) {
@@ -335,72 +210,16 @@ export default function App() {
     setEditing({ item, isNew: true, initialKey: key });
   }
 
-  const closeScan = useCallback(() => setScanning(false), []);
-  const submitRef = useRef(submit);
-  submitRef.current = submit;
-  const onScanned = useCallback((isbn: string) => {
-    setScanning(false);
-    setQuery(isbn);
-    void submitRef.current(isbn);
-  }, []);
-
   /** One in-text citation (or footnote) covering every selected source, e.g. (Doe, 2020; Roe, 2021). */
   async function copyCombined() {
-    if (!engine || !project) return;
-    const ids = project.sources.filter((x) => selected.has(x.id)).map((x) => ({ id: x.id }));
+    if (!engine) return;
+    const ids = sources.filter((x) => selected.has(x.id)).map((x) => ({ id: x.id }));
     try {
       const c = engine.citation(ids, engine.info.class === "note" ? "note" : "parenthetical");
-      const ok = await copyRich(c.html, c.text);
-      showToast(ok ? t("Copied {text}", { text: c.text }) : t("Couldn't copy."));
+      await copyWithToast(c.html, c.text, t("Copied {text}", { text: c.text }));
     } catch {
       showToast(t("Couldn't make that citation."));
     }
-  }
-
-  /** One level of the project menu: projects, then folders that open in place. */
-  function renderFolder(node: FolderNode, depth: number): React.ReactNode {
-    const cur = project?.folder ?? "";
-    const pad = { paddingLeft: 10 + depth * 16 };
-    return (
-      <>
-        {node.projects.map((p) => (
-          <button
-            key={p.id}
-            type="button"
-            role="menuitem"
-            className={p.id === project?.id ? "current" : ""}
-            style={pad}
-            onClick={() => {
-              lib.selectProject(p.id);
-              setMenu(null);
-              setResults(null);
-              setIntext(null);
-            }}
-          >
-            {p.emoji && <span className="p-emoji" aria-hidden>{p.emoji}</span>}{pname(p.name)} <span style={{ color: "var(--faint)" }}>· {p.sources.length}</span>
-          </button>
-        ))}
-        {node.folders.map((f) => {
-          // The folder holding the open project is always shown open.
-          const open = openFolders.has(f.path) || cur === f.path || cur.startsWith(f.path + "/");
-          return (
-            <div key={f.path} className="folder-row-wrap">
-              <div className="folder-row">
-                <button type="button" className="folder-toggle" aria-expanded={open} style={pad} onClick={() => toggleFolder(f.path)}>
-                  <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden className={open ? "open" : ""}><path d="m9 6 6 6-6 6" /></svg>
-                  <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>
-                  <span className="fname">{f.name}</span> <span style={{ color: "var(--faint)" }}>· {f.count}</span>
-                </button>
-                <button type="button" className="folder-rename" aria-label={t("Rename folder {path}", { path: f.path })} title={t("Rename folder")} onClick={() => { setFolderEdit({ kind: "folder", path: f.path }); setMenu(null); }}>
-                  <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden><path d="M4 20h4L19 9l-4-4L4 16z" /></svg>
-                </button>
-              </div>
-              {open && renderFolder(f, depth + 1)}
-            </div>
-          );
-        })}
-      </>
-    );
   }
 
   async function submit(override?: string) {
@@ -458,11 +277,6 @@ export default function App() {
   }
 
   /** PDFs are read in the browser for a DOI, arXiv id, ISBN or title; reference files are imported. */
-  /** Starts loading the citation engine as soon as someone is about to add a source. */
-  function warmEngine() {
-    void import("@/lib/cite/engine");
-  }
-
   async function handleFiles(files: File[]) {
     warmEngine();
     if (!files.length || busy) return;
@@ -485,6 +299,7 @@ export default function App() {
       try {
         const r = await readPdf(f);
         const q = r.doi ?? (r.arxiv ? `arXiv:${r.arxiv}` : r.isbn ?? null);
+        // A descriptive file name (three words or more) is the fallback title.
         const fromName = f.name.replace(/\.pdf$/i, "").replace(/[_-]+/g, " ").trim();
         found.push({ name: f.name, q, title: r.title ?? (fromName.split(" ").length >= 3 ? fromName : undefined) });
       } catch {
@@ -495,9 +310,10 @@ export default function App() {
     setBusy(false);
     if (found.length === 1) {
       const one = found[0];
-      if (one.q || one.title) {
-        setQuery(one.q ?? one.title!);
-        await submit(one.q ?? one.title!);
+      const search = one.q ?? one.title;
+      if (search) {
+        setQuery(search);
+        await submit(search);
         if (!one.q) setNotice({ text: t("No DOI in {name}, so we searched its title. Pick the right match.", { name: one.name }) });
       } else {
         setNotice({ text: t("Couldn't find a DOI or title in {name}. Enter it by hand instead.", { name: one.name }), error: true });
@@ -517,23 +333,20 @@ export default function App() {
     }
   }
 
+  /** Imports a backup file or reference text. Returns an error message, or null when something was added. */
   async function doImport(text: string): Promise<string | null> {
     const backup = parseBackup(text);
     if (backup) {
-      restoreBackup(backup);
+      lib.importProjects(backup);
       showToast(backup.length === 1 ? t("Restored 1 project.") : t("Restored {n} projects.", { n: backup.length }));
       setImporting(false);
       return null;
     }
     const { importText } = await import("@/lib/formats/import");
     const res = await importText(text);
-    let added = 0;
-    const fresh: CslItem[] = [];
-    for (const it of res.items) if (!findDuplicate(it, [...items, ...fresh])) fresh.push(it);
-    if (fresh.length) {
-      lib.addItems(fresh, "import");
-      added += fresh.length;
-    }
+    const parsed = newItems(res.items, items);
+    if (parsed.length) lib.addItems(parsed, "import");
+    let added = parsed.length;
     if (res.identifiers.length) {
       const b = await runBatch(res.identifiers);
       added += b.added;
@@ -551,30 +364,6 @@ export default function App() {
     return null;
   }
 
-  function restoreBackup(projects: { name: string; styleId: string; locale: string; sources: Source[] }[]) {
-    lib.importProjects(projects);
-  }
-
-  // Heading per manual: APA bold and centered; MLA, Chicago, Turabian centered and plain; numeric styles plain.
-  const rendered = useMemo(() => {
-    if (!bib || !project) return bib;
-    const id = project.styleId;
-    const titleStyle = /^apa/.test(id)
-      ? { bold: true, align: "center" as const }
-      : /^(modern-language|chicago|turabian)/.test(id)
-        ? { bold: false, align: "center" as const }
-        : { bold: false, align: "center" as const };
-    return { ...bib, titleStyle };
-  }, [bib, project]);
-  const entries = rendered?.entries ?? [];
-  const selected = new Set(project && sel.pid === project.id ? sel.ids.filter((id) => project.sources.some((s) => s.id === id)) : []);
-  // Copy and export act on the selection when there is one.
-  const scoped = rendered && selected.size ? { ...rendered, entries: rendered.entries.filter((e) => selected.has(e.id)) } : rendered;
-  const exportBib = scoped ? withPaper(scoped, paper) : scoped;
-  const exportItems = selected.size ? items.filter((it) => selected.has(it.id)) : items;
-  const numeric = !!rendered?.format.secondFieldAlign;
-  const styleLabel = engine?.info.title ?? project?.styleId ?? "";
-
   async function copyAll(): Promise<boolean> {
     if (!exportBib || !exportBib.entries.length) return false;
     const { bibliographyClipboardHtml, bibliographyPlainText } = await import("@/lib/formats/export");
@@ -591,28 +380,28 @@ export default function App() {
     try {
       switch (kind) {
         case "docx":
-          if (exportBib) await download(await f.exportDocx(exportBib), `${name}.docx`, "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+          if (exportBib) download(await f.exportDocx(exportBib), `${name}.docx`, "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
           break;
         case "rtf":
-          if (exportBib) await download(f.exportRtf(exportBib), `${name}.rtf`, "application/rtf");
+          if (exportBib) download(f.exportRtf(exportBib), `${name}.rtf`, "application/rtf");
           break;
         case "html":
-          if (exportBib) await download(f.exportHtml(exportBib), `${name}.html`, "text/html");
+          if (exportBib) download(f.exportHtml(exportBib), `${name}.html`, "text/html");
           break;
         case "txt":
-          if (exportBib) await download(f.bibliographyPlainText(exportBib), `${name}.txt`, "text/plain");
+          if (exportBib) download(f.bibliographyPlainText(exportBib), `${name}.txt`, "text/plain");
           break;
         case "bibtex":
-          await download(f.exportBibtex(exportItems), `${name}.bib`, "application/x-bibtex");
+          download(f.exportBibtex(exportItems), `${name}.bib`, "application/x-bibtex");
           break;
         case "biblatex":
-          await download(f.exportBiblatex(exportItems), `${name}.bib`, "application/x-bibtex");
+          download(f.exportBiblatex(exportItems), `${name}.bib`, "application/x-bibtex");
           break;
         case "ris":
-          await download(f.exportRis(exportItems), `${name}.ris`, "application/x-research-info-systems");
+          download(f.exportRis(exportItems), `${name}.ris`, "application/x-research-info-systems");
           break;
         case "csl":
-          await download(f.exportCslJson(exportItems), `${name}.json`, "application/json");
+          download(f.exportCslJson(exportItems), `${name}.json`, "application/json");
           break;
         case "gdocs":
           await copyAll();
@@ -629,12 +418,106 @@ export default function App() {
   }
 
   function remove(ids: string[]) {
-    if (!project) return;
-    const removed = project.sources.filter((s) => ids.includes(s.id));
+    const removed = sources.filter((s) => ids.includes(s.id));
     lib.removeItems(ids);
     if (intext && ids.includes(intext)) setIntext(null);
     showToast(ids.length === 1 ? t("Source deleted.") : t("{n} sources deleted.", { n: ids.length }), () => lib.restoreItems(removed));
   }
+
+  function clearSelection() {
+    if (project) setSel({ pid: project.id, ids: [] });
+  }
+
+  function toggleSelect(id: string, on: boolean, shift: boolean) {
+    if (!project) return;
+    const cur = new Set(selected);
+    const { orderIds } = view;
+    if (shift && sel.last && sel.pid === project.id) {
+      // Shift-click selects the whole range, like a file list.
+      const a = orderIds.indexOf(sel.last);
+      const b = orderIds.indexOf(id);
+      if (a >= 0 && b >= 0) {
+        for (const x of orderIds.slice(Math.min(a, b), Math.max(a, b) + 1)) {
+          if (on) cur.add(x);
+          else cur.delete(x);
+        }
+      }
+    } else if (on) cur.add(id);
+    else cur.delete(id);
+    setSel({ pid: project.id, ids: [...cur], last: id });
+  }
+
+  function moveSelected(targetId: string | null, name: string) {
+    const ids = [...selected];
+    lib.transferItems(ids, targetId ?? { newName: name });
+    setMenu(null);
+    clearSelection();
+    showToast(ids.length === 1 ? t("Moved 1 source to {name}.", { name }) : t("Moved {n} sources to {name}.", { n: ids.length, name }));
+  }
+
+  // Identity-stable handlers for window listeners, the scanner and the memoized entry rows.
+  const actions = useStableHandlers({
+    undo: () => { if (lib.canUndo) { lib.undo(); showToast(t("Undone.")); } },
+    redo: () => { if (lib.canRedo) { lib.redo(); showToast(t("Redone.")); } },
+    files: (f: File[]) => void handleFiles(f),
+    scanned: (isbn: string) => {
+      setScanning(false);
+      setQuery(isbn);
+      void submit(isbn);
+    },
+    toggleIntext: (id: string) => setIntext(intext === id ? null : id),
+    edit: (id: string) => {
+      const i = view.index.get(id);
+      if (i !== undefined) setEditing({ item: sources[i].csl, isNew: false });
+    },
+    remove: (id: string) => remove([id]),
+    select: toggleSelect,
+    move: (id: string, delta: -1 | 1) => lib.moveItem(id, delta),
+    copy: (html: string, text: string, isIntext: boolean) => void copyWithToast(html, text, isIntext ? t("In-text citation copied.") : t("Citation copied.")),
+  });
+  const closeScan = useCallback(() => setScanning(false), []);
+
+  useSignInResult(showToast, t);
+  const dragging = useFileDrop(actions.files);
+
+  // A project shared through a transfer link.
+  useEffect(() => {
+    if (!location.hash.includes("p=")) return;
+    linkToProject(location.hash).then((p) => {
+      if (p) setIncoming(p);
+      history.replaceState(null, "", location.pathname + location.search);
+    });
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const typing = isTextField(e.target as HTMLElement);
+      // "/" focuses the add bar, like most search boxes.
+      if (e.key === "/" && !typing) {
+        e.preventDefault();
+        inputRef.current?.focus();
+      }
+      if (e.key === "Escape") setMenu(null);
+      // Ctrl/Cmd+Z undoes the last change to the library; text fields and dialogs keep their own.
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !typing && !document.querySelector(".overlay")) {
+        const k = e.key.toLowerCase();
+        if (k === "z" && !e.shiftKey) { e.preventDefault(); actions.undo(); }
+        else if ((k === "z" && e.shiftKey) || k === "y") { e.preventDefault(); actions.redo(); }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [actions]);
+
+  // Clicking outside an open menu closes it.
+  useEffect(() => {
+    if (!menu) return;
+    const close = (e: MouseEvent) => {
+      if (!(e.target as HTMLElement).closest(".menu-wrap")) setMenu(null);
+    };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [menu]);
 
   if (!lib.ready || !project) {
     return <div className="app" />;
@@ -642,32 +525,6 @@ export default function App() {
 
   const detected = query.trim() && !query.includes("\n") ? detectIdentifier(query) : null;
   const lineCount = query.split(/\n+/).filter((s) => s.trim()).length;
-  const sourceById = new Map(project.sources.map((s) => [s.id, s]));
-  const shownSet = new Set(entries.map((e) => e.id));
-  const orderIds = [...entries.map((e) => e.id), ...project.sources.filter((s) => !shownSet.has(s.id)).map((s) => s.id)];
-  const allSelected = orderIds.length > 0 && orderIds.every((id) => selected.has(id));
-  const position = new Map(project.sources.map((s, i) => [s.id, i]));
-  const toggleSelect = (id: string, on: boolean, shift: boolean) => {
-    const cur = new Set(selected);
-    if (shift && sel.last && sel.pid === project.id) {
-      // Shift-click selects the whole range, like a file list.
-      const a = orderIds.indexOf(sel.last);
-      const b = orderIds.indexOf(id);
-      if (a >= 0 && b >= 0) for (const x of orderIds.slice(Math.min(a, b), Math.max(a, b) + 1)) on ? cur.add(x) : cur.delete(x);
-    } else if (on) cur.add(id);
-    else cur.delete(id);
-    setSel({ pid: project.id, ids: [...cur], last: id });
-  };
-  function moveSelected(targetId: string | null, name: string) {
-    if (!project) return;
-    const ids = [...selected];
-    lib.transferItems(ids, targetId ?? { newName: name });
-    setMenu(null);
-    setSel({ pid: project.id, ids: [] });
-    showToast(ids.length === 1 ? t("Moved 1 source to {name}.", { name }) : t("Moved {n} sources to {name}.", { n: ids.length, name }));
-  }
-  const shownIds = new Set(entries.map((e) => e.id));
-  const omitted = rendered ? project.sources.filter((s) => !shownIds.has(s.id)) : [];
 
   return (
     <div className="app">
@@ -687,7 +544,25 @@ export default function App() {
           {menu === "project" && (
             <div className="menu projects-menu" role="menu">
               <div className="menu-label">{t("Projects")}</div>
-              {renderFolder(folderTree(lib.projects), 0)}
+              <FolderItems
+                node={folderTree(lib.projects)}
+                depth={0}
+                currentId={project.id}
+                currentFolder={project.folder ?? ""}
+                openFolders={openFolders}
+                projectName={pname}
+                onToggle={toggleFolder}
+                onPick={(id) => {
+                  lib.selectProject(id);
+                  setMenu(null);
+                  setResults(null);
+                  setIntext(null);
+                }}
+                onRename={(path) => {
+                  setFolderEdit({ kind: "folder", path });
+                  setMenu(null);
+                }}
+              />
               <hr />
               <button type="button" role="menuitem" onClick={() => { lib.createProject(t("Bibliography {n}", { n: lib.projects.length + 1 })); setMenu(null); setResults(null); }}>{t("New project")}</button>
               <button type="button" role="menuitem" onClick={() => { setRenaming(true); setMenu(null); }}>{t("Rename")}</button>
@@ -699,8 +574,7 @@ export default function App() {
                 role="menuitem"
                 onClick={async () => {
                   setMenu(null);
-                  const link = await projectToLink(project);
-                  const ok = await copyText(link);
+                  const ok = await copyText(await projectToLink(project));
                   showToast(ok ? t("Link copied. Open it on another device to add this project there.") : t("Couldn't copy the link."));
                 }}
               >
@@ -717,7 +591,7 @@ export default function App() {
                   setMenu(null);
                   const p = project;
                   lib.deleteProject(p.id);
-                  showToast(t("Deleted “{name}”.", { name: p.name }), () => restoreBackup([p]));
+                  showToast(t("Deleted “{name}”.", { name: p.name }), () => lib.importProjects([p]));
                 }}
               >
                 {t("Delete project")}
@@ -803,6 +677,7 @@ export default function App() {
               placeholder={t(tiny ? modeInfo.tiny : narrow ? modeInfo.short : modeInfo.placeholder)}
               onChange={(e) => {
                 setQuery(e.target.value);
+                // Grow with the text, up to 200px.
                 e.target.style.height = "auto";
                 e.target.style.height = `${Math.min(e.target.scrollHeight, 200)}px`;
               }}
@@ -815,7 +690,7 @@ export default function App() {
               autoComplete="off"
               spellCheck={false}
             />
-            {canPaste && !query && !busy && (
+            {can.paste && !query && !busy && (
               <button
                 type="button"
                 className="icon-btn paste-btn"
@@ -855,7 +730,7 @@ export default function App() {
             <button type="button" className="link-btn" onClick={() => openType(modeInfo.manualKey)} title={t("Enter manually")}>
               {narrow ? t("Manual") : t("Enter manually")}
             </button>
-            {scanOk && mode !== "preformatted" && (
+            {can.scan && mode !== "preformatted" && (
               <button type="button" className="link-btn" onClick={() => setScanning(true)} title={t("Scan a book's barcode")} data-scan>{narrow ? t("Scan") : t("Scan book")}</button>
             )}
             <button type="button" className="link-btn" onClick={() => fileRef.current?.click()} title={t("Upload PDF")}>{narrow ? "PDF" : t("Upload PDF")}</button>
@@ -888,8 +763,7 @@ export default function App() {
                   type="button"
                   className="result"
                   onClick={() => {
-                    const id = addOne(it, "search");
-                    if (id) {
+                    if (addOne(it, "search")) {
                       setResults(null);
                       setQuery("");
                     }
@@ -919,7 +793,7 @@ export default function App() {
 
         <section aria-labelledby="bib-title">
           <div className={`bib-head${selected.size ? " selecting" : ""}`}>
-            {project.sources.length > 0 && (
+            {sources.length > 0 && (
               <input
                 type="checkbox"
                 className="pick"
@@ -929,19 +803,19 @@ export default function App() {
                 ref={(el) => {
                   if (el) el.indeterminate = selected.size > 0 && !allSelected;
                 }}
-                onChange={() => setSel({ pid: project.id, ids: allSelected ? [] : orderIds })}
+                onChange={() => setSel({ pid: project.id, ids: allSelected ? [] : view.orderIds })}
               />
             )}
             <h2 id="bib-title">
               {rendered?.title ?? t("Bibliography")}
-              <span className="count">{project.sources.length}</span>
+              <span className="count">{sources.length}</span>
             </h2>
             {(lib.canUndo || lib.canRedo) && (
               <span className="history-btns">
-                <button type="button" className="icon-btn" aria-label={t("Undo")} title={t("Undo (Ctrl+Z)")} disabled={!lib.canUndo} onClick={() => undoRef.current()}>
+                <button type="button" className="icon-btn" aria-label={t("Undo")} title={t("Undo (Ctrl+Z)")} disabled={!lib.canUndo} onClick={actions.undo}>
                   <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg>
                 </button>
-                <button type="button" className="icon-btn" aria-label={t("Redo")} title={t("Redo (Ctrl+Shift+Z)")} disabled={!lib.canRedo} onClick={() => redoRef.current()}>
+                <button type="button" className="icon-btn" aria-label={t("Redo")} title={t("Redo (Ctrl+Shift+Z)")} disabled={!lib.canRedo} onClick={actions.redo}>
                   <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="m15 14 5-5-5-5" /><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" /></svg>
                 </button>
               </span>
@@ -968,8 +842,8 @@ export default function App() {
                     </div>
                   )}
                 </div>
-                <button type="button" className="btn small" onClick={() => { remove([...selected]); setSel({ pid: project.id, ids: [] }); }}>{t("Delete")}</button>
-                <button type="button" className="link-btn" onClick={() => setSel({ pid: project.id, ids: [] })}>{t("Clear")}</button>
+                <button type="button" className="btn small" onClick={() => { remove([...selected]); clearSelection(); }}>{t("Delete")}</button>
+                <button type="button" className="link-btn" onClick={clearSelection}>{t("Clear")}</button>
               </div>
             ) : (
               <span className="head-actions">
@@ -981,7 +855,7 @@ export default function App() {
 
           {engineError && <div className="notice error">{t(engineError)}</div>}
 
-          {project.sources.length === 0 ? (
+          {sources.length === 0 ? (
             <div className="empty">
               <p>{t("No sources yet. Paste a link, DOI, ISBN, PubMed or arXiv ID above, or search by title.")}</p>
               <p>{t("Everything stays in this browser. Nothing expires, and there's no account or paywall.")}</p>
@@ -989,34 +863,26 @@ export default function App() {
           ) : (
             <ol key={`${project.id}:${project.styleId}`} className={`entries swap${rendered?.format.hangingIndent ? " hanging" : ""}${numeric ? " numeric" : ""}`}>
               {entries.map((e) => {
-                const src = sourceById.get(e.id);
-                if (!src) return null;
-                const warnings = typeof src.csl._preformatted === "string" ? [] : itemWarnings(src.csl);
+                const i = view.index.get(e.id);
+                if (i === undefined) return null;
+                const csl = sources[i].csl;
                 return (
-                  <Entry
+                  <EntryRow
                     key={e.id}
                     id={e.id}
                     html={e.html}
+                    copyHtml={e.html}
+                    copyText={e.text}
                     engine={engine}
-                    warnings={warnings}
+                    warnings={warningsFor(csl)}
                     fresh={fresh === e.id}
                     open={intext === e.id}
-                    onToggleIntext={() => setIntext(intext === e.id ? null : e.id)}
-                    onEdit={() => setEditing({ item: src.csl, isNew: false })}
-                    onDelete={() => remove([e.id])}
                     selected={selected.has(e.id)}
-                    onSelect={(on, shift) => toggleSelect(e.id, on, shift)}
-                    onMove={numeric && typeof src.csl._preformatted !== "string" ? (d) => lib.moveItem(e.id, d) : undefined}
-                    canUp={(position.get(e.id) ?? 0) > 0}
-                    canDown={(position.get(e.id) ?? 0) < project.sources.length - 1}
-                    onCopy={async () => {
-                      const ok = await copyRich(e.html, e.text);
-                      showToast(ok ? t("Citation copied.") : t("Couldn't copy."));
-                    }}
-                    onCopyIntext={async (html, text) => {
-                      const ok = await copyRich(html, text);
-                      showToast(ok ? t("In-text citation copied.") : t("Couldn't copy."));
-                    }}
+                    movable={numeric && typeof csl._preformatted !== "string"}
+                    canUp={i > 0}
+                    canDown={i < sources.length - 1}
+                    intextToast
+                    actions={actions}
                   />
                 );
               })}
@@ -1031,33 +897,23 @@ export default function App() {
                   : t("These sources aren't listed in the bibliography in this style. The style cites them only in notes or the text:")}
               </p>
               <ol className="entries">
-                {omitted.map((src) => {
-                  let html = "";
-                  try {
-                    html = engine?.citation([{ id: src.id }], engine.info.class === "note" ? "note" : "parenthetical").html ?? "";
-                  } catch {}
+                {omitted.map((src, i) => {
+                  const html = omittedHtml[i];
                   return (
-                    <Entry
+                    <EntryRow
                       key={src.id}
                       id={src.id}
                       html={html || src.csl.title || t("Untitled")}
+                      copyHtml={html}
+                      copyText={html.replace(/<[^>]+>/g, "")}
                       engine={engine}
-                      warnings={[]}
+                      warnings={NO_WARNINGS}
                       fresh={fresh === src.id}
                       open={intext === src.id}
-                      onToggleIntext={() => setIntext(intext === src.id ? null : src.id)}
-                      onEdit={() => setEditing({ item: src.csl, isNew: false })}
-                      onDelete={() => remove([src.id])}
                       selected={selected.has(src.id)}
-                      onSelect={(on, shift) => toggleSelect(src.id, on, shift)}
-                      onCopy={async () => {
-                        const ok = await copyRich(html, html.replace(/<[^>]+>/g, ""));
-                        showToast(ok ? t("Citation copied.") : t("Couldn't copy."));
-                      }}
-                      onCopyIntext={async (h, text) => {
-                        const ok = await copyRich(h, text);
-                        showToast(ok ? t("Citation copied.") : t("Couldn't copy."));
-                      }}
+                      movable={false}
+                      intextToast={false}
+                      actions={actions}
                     />
                   );
                 })}
@@ -1121,13 +977,16 @@ export default function App() {
         />
       )}
 
-      {preview && rendered && (
+      {preview && exportBib && (
         <ExportPreview
-          bib={exportBib!}
+          bib={exportBib}
           paper={paper}
           onPaper={setPaper}
           scope={selected.size ? t("{n} selected", { n: selected.size }) : undefined}
-          onCopy={copyAll} onExport={exportAs} onClose={() => setPreview(false)} />
+          onCopy={copyAll}
+          onExport={exportAs}
+          onClose={() => setPreview(false)}
+        />
       )}
 
       {accountOpen && (
@@ -1142,7 +1001,7 @@ export default function App() {
         />
       )}
 
-      {emojiOpen && project && (
+      {emojiOpen && (
         <EmojiDialog
           name={pname(project.name)}
           current={project.emoji ?? ""}
@@ -1154,7 +1013,7 @@ export default function App() {
         />
       )}
 
-      {folderEdit && project && (
+      {folderEdit && (
         <FolderDialog
           title={folderEdit.kind === "project" ? t("Folder for “{name}”", { name: project.name }) : t("Rename folder “{path}”", { path: folderEdit.path })}
           initial={folderEdit.kind === "project" ? project.folder ?? "" : folderEdit.path}
@@ -1176,46 +1035,26 @@ export default function App() {
 
       {importing && <ImportDialog onImport={doImport} onClose={() => setImporting(false)} />}
 
-      {scanning && <ScanDialog onIsbn={onScanned} onClose={closeScan} />}
+      {scanning && <ScanDialog onIsbn={actions.scanned} onClose={closeScan} />}
 
       {incoming && (
-        <div className="overlay">
-          <div className="dialog narrow" role="dialog" aria-modal="true" aria-labelledby="incoming-title">
-            <div className="dialog-head">
-              <h2 id="incoming-title">{t("Add “{name}”?", { name: incoming.name })}</h2>
-            </div>
-            <div className="dialog-body">
-              <p>
-                {incoming.items.length === 1
-                  ? t("This link holds a bibliography with 1 source. It will be added as a new project in this browser.")
-                  : t("This link holds a bibliography with {n} sources. It will be added as a new project in this browser.", { n: incoming.items.length })}
-              </p>
-            </div>
-            <div className="dialog-foot">
-              <span className="spacer" />
-              <button type="button" className="btn" onClick={() => setIncoming(null)}>{t("No thanks")}</button>
-              <button
-                type="button"
-                className="btn primary"
-                onClick={() => {
-                  const now = Date.now();
-                  restoreBackup([
-                    {
-                      name: incoming.name,
-                      styleId: incoming.styleId,
-                      locale: incoming.locale,
-                      sources: incoming.items.map((csl) => ({ id: csl.id, csl, addedAt: now, updatedAt: now, origin: "import" as const })),
-                    },
-                  ]);
-                  setIncoming(null);
-                  showToast(t("Project added."));
-                }}
-              >
-                {t("Add project")}
-              </button>
-            </div>
-          </div>
-        </div>
+        <IncomingDialog
+          incoming={incoming}
+          onClose={() => setIncoming(null)}
+          onAdd={() => {
+            const now = Date.now();
+            lib.importProjects([
+              {
+                name: incoming.name,
+                styleId: incoming.styleId,
+                locale: incoming.locale,
+                sources: incoming.items.map((csl) => ({ id: csl.id, csl, addedAt: now, updatedAt: now, origin: "import" as const })),
+              },
+            ]);
+            setIncoming(null);
+            showToast(t("Project added."));
+          }}
+        />
       )}
 
       {toast && (
@@ -1226,7 +1065,7 @@ export default function App() {
               type="button"
               onClick={() => {
                 toast.undo?.();
-                setToast(null);
+                hideToast();
               }}
             >
               {t("Undo")}

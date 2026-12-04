@@ -6,6 +6,7 @@
 import type { CslItem, CslName } from "../types";
 import { normalizeDoi } from "../text/identifiers";
 import { apiJson } from "./fetch";
+import { asArray } from "./html";
 import { CSL_TYPES, firstStr, isoDate, stripMarkup, tidyTitle } from "./util";
 
 export type Found = { item: Partial<CslItem>; provider: string; warnings?: string[] };
@@ -55,19 +56,15 @@ export function mapCrossrefType(t: unknown, subtype?: unknown): CslItem["type"] 
   return "article-journal";
 }
 
-function arr(v: unknown): unknown[] {
-  return v == null ? [] : Array.isArray(v) ? v : [v];
-}
-
 function strs(v: unknown): string[] {
-  return arr(v)
+  return asArray(v)
     .map((x) => (typeof x === "string" ? stripMarkup(x) : typeof x === "object" && x ? stripMarkup((x as { name?: string }).name ?? "") : ""))
     .filter(Boolean);
 }
 
 function crossrefNames(v: unknown): CslName[] | undefined {
   const out: CslName[] = [];
-  for (const a of arr(v)) {
+  for (const a of asArray(v)) {
     if (!a || typeof a !== "object") continue;
     const o = a as Record<string, unknown>;
     const family = typeof o.family === "string" ? stripMarkup(o.family) : "";
@@ -187,10 +184,10 @@ export function crossrefToCsl(m: Record<string, unknown>): { item: Partial<CslIt
   }
   if (typeof m["event-title"] === "string") item["event-title"] = stripMarkup(m["event-title"]);
 
-  const issnTypes = arr(m["issn-type"]) as { value?: string; type?: string }[];
+  const issnTypes = asArray(m["issn-type"]) as { value?: string; type?: string }[];
   const issn = issnTypes.find((x) => x.type === "print")?.value ?? strs(m.ISSN)[0];
   if (issn) item.ISSN = issn;
-  const isbnTypes = arr(m["isbn-type"]) as { value?: string; type?: string }[];
+  const isbnTypes = asArray(m["isbn-type"]) as { value?: string; type?: string }[];
   const isbn = isbnTypes.find((x) => x.type === "print")?.value ?? strs(m.ISBN)[0];
   if (isbn) item.ISBN = isbn;
 
@@ -213,7 +210,7 @@ export function crossrefToCsl(m: Record<string, unknown>): { item: Partial<CslIt
 
 /** DataCite REST API (JSON:API) attributes → CSL. */
 export function dataciteToCsl(a: Record<string, unknown>): Partial<CslItem> {
-  const titles = arr(a.titles) as { title?: string; titleType?: string }[];
+  const titles = asArray(a.titles) as { title?: string; titleType?: string }[];
   const main = titles.find((t) => !t.titleType)?.title ?? titles[0]?.title;
   const sub = titles.find((t) => t.titleType === "Subtitle")?.title;
   const types = (a.types ?? {}) as Record<string, string>;
@@ -225,7 +222,7 @@ export function dataciteToCsl(a: Record<string, unknown>): Partial<CslItem> {
     audiovisual: "motion_picture", image: "graphic", collection: "collection", standard: "standard", sound: "song",
   };
   type = generalMap[general] ?? type ?? "document";
-  const creators = (arr(a.creators) as Record<string, string>[]).map((c): CslName => {
+  const creators = (asArray(a.creators) as Record<string, string>[]).map((c): CslName => {
     if (c.familyName) return { family: c.familyName, given: c.givenName || undefined };
     if (c.nameType === "Personal" && c.name?.includes(",")) {
       const [family, given] = c.name.split(",", 2);
@@ -233,11 +230,11 @@ export function dataciteToCsl(a: Record<string, unknown>): Partial<CslItem> {
     }
     return { literal: c.name };
   });
-  const dates = arr(a.dates) as { date?: string; dateType?: string }[];
+  const dates = asArray(a.dates) as { date?: string; dateType?: string }[];
   const issued = isoDate(dates.find((d) => d.dateType === "Issued")?.date) ?? isoDate(a.publicationYear) ?? isoDate(dates[0]?.date);
   const publisher = typeof a.publisher === "string" ? a.publisher : (a.publisher as { name?: string } | undefined)?.name;
   const container = (a.container ?? {}) as Record<string, string>;
-  const descs = arr(a.descriptions) as { description?: string; descriptionType?: string }[];
+  const descs = asArray(a.descriptions) as { description?: string; descriptionType?: string }[];
   const doi = String(a.doi ?? "").toLowerCase();
   const item: Partial<CslItem> = {
     type,
@@ -293,9 +290,7 @@ export async function lookupDoi(input: string, opts: { timeoutMs?: number } = {}
     }
     if (item.title) return { item, provider: src === "Crossref" ? "Crossref" : "DOI registration agency", warnings };
   }
-  if (cn.status === 404 && cr.status === 404) {
-    // Neither Crossref nor the DOI resolver knows it; DataCite may still (rare).
-  }
+  // Neither Crossref nor the DOI resolver had it; DataCite may still (rare).
   const dc = await apiJson<{ data?: { attributes?: Record<string, unknown> } }>(`https://api.datacite.org/dois/${encodeURIComponent(doi)}`, { timeoutMs: Math.min(timeoutMs, 4000) });
   if (dc.ok && dc.data?.data?.attributes) {
     const item = dataciteToCsl(dc.data.data.attributes);

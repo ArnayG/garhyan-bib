@@ -1,10 +1,10 @@
 "use client";
 /**
- * Bibliographies live in this browser's localStorage. No accounts, nothing on
- * a server. Every read and write is guarded so a blocked or full storage
- * never breaks the page.
+ * Bibliographies live in this browser's localStorage (an optional account
+ * syncs them, see useAccount). Every read and write is guarded so a blocked
+ * or full storage never breaks the page.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { normalizeFolder, renameFolderPath } from "./folders";
 import { mergeLibraries, type Library as SyncLibrary } from "./sync";
 import type { CslItem, Project, Source } from "./types";
@@ -20,7 +20,7 @@ export function uid(): string {
   return Array.from(a, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-export function newProject(name = "My bibliography", styleId = DEFAULT_STYLE): Project {
+function newProject(name = "My bibliography", styleId = DEFAULT_STYLE): Project {
   const now = Date.now();
   return { id: uid(), name, styleId, locale: "", sources: [], createdAt: now, updatedAt: now };
 }
@@ -46,11 +46,13 @@ function load(): State {
  * the undone version instead of overwriting it.
  */
 export function revive(target: State, cur: State, now = Date.now()): State {
-  const projects = target.projects.map((p) => (cur.projects.find((x) => x.id === p.id) === p ? p : { ...p, updatedAt: now }));
+  const curById = new Map(cur.projects.map((p) => [p.id, p]));
+  const projects = target.projects.map((p) => (curById.get(p.id) === p ? p : { ...p, updatedAt: now }));
+  const ids = new Set(projects.map((p) => p.id));
   const deleted: Record<string, number> = { ...(cur.deleted ?? {}), ...(target.deleted ?? {}) };
-  for (const p of projects) delete deleted[p.id];
-  for (const p of cur.projects) if (!projects.some((x) => x.id === p.id)) deleted[p.id] = now;
-  const currentId = projects.some((p) => p.id === target.currentId) ? target.currentId : projects[0]?.id ?? target.currentId;
+  for (const id of ids) delete deleted[id];
+  for (const p of cur.projects) if (!ids.has(p.id)) deleted[p.id] = now;
+  const currentId = ids.has(target.currentId) ? target.currentId : projects[0]?.id ?? target.currentId;
   return { projects, currentId, deleted };
 }
 
@@ -63,16 +65,21 @@ function save(s: State) {
   } catch {}
 }
 
+/** The project with one optional field set, or without it when the value is empty. */
+function withField<K extends "emoji" | "folder">(p: Project, key: K, value: string | undefined): Project {
+  const rest = { ...p };
+  delete rest[key];
+  return value ? { ...rest, [key]: value } : rest;
+}
+
 export function useLibrary() {
   const [h, setH] = useState<History>({ s: null, past: [], future: [] });
   const state = h.s;
-  const ready = useRef(false);
 
   useEffect(() => {
     // Reading localStorage has to wait until after hydration.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setH({ s: load(), past: [], future: [] });
-    ready.current = true;
     // Keep tabs in sync. Another tab's change starts a fresh undo history here.
     const onStorage = (e: StorageEvent) => {
       if (e.key === KEY) setH({ s: load(), past: [], future: [] });
@@ -111,6 +118,10 @@ export function useLibrary() {
   }, []);
 
   const project = state?.projects.find((p) => p.id === state.currentId) ?? null;
+  // Kept stable between renders so sync only reacts to real changes.
+  const projects = state?.projects;
+  const deleted = state?.deleted;
+  const library = useMemo<SyncLibrary | null>(() => (projects ? { projects, deleted: deleted ?? {} } : null), [projects, deleted]);
 
   const updateProject = useCallback(
     (fn: (p: Project) => Project) =>
@@ -142,7 +153,7 @@ export function useLibrary() {
     canUndo: h.past.length > 0,
     canRedo: h.future.length > 0,
     /** The syncable part of the state. */
-    library: state ? ({ projects: state.projects, deleted: state.deleted ?? {} } as SyncLibrary) : null,
+    library,
     applyLibrary,
     projects: state?.projects ?? [],
     project,
@@ -155,20 +166,9 @@ export function useLibrary() {
         return { ...s, projects: [...s.projects, p], currentId: p.id };
       }),
     renameProject: (name: string) => updateProject((p) => ({ ...p, name })),
-    setEmoji: (emoji: string) =>
-      updateProject((p) => {
-        const { emoji: _old, ...rest } = p;
-        void _old;
-        return emoji ? { ...rest, emoji: emoji.slice(0, 16) } : rest;
-      }),
+    setEmoji: (emoji: string) => updateProject((p) => withField(p, "emoji", emoji.slice(0, 16))),
     /** Puts the current project in a folder ("" takes it out). */
-    setFolder: (folder: string) =>
-      updateProject((p) => {
-        const f = normalizeFolder(folder);
-        const { folder: _old, ...rest } = p;
-        void _old;
-        return f ? { ...rest, folder: f } : rest;
-      }),
+    setFolder: (folder: string) => updateProject((p) => withField(p, "folder", normalizeFolder(folder))),
     /** Renames or moves a whole folder, including folders inside it. */
     renameFolder: (from: string, to: string) =>
       update((s) => {
@@ -178,9 +178,7 @@ export function useLibrary() {
           const next = renameFolderPath(p.folder, from, to);
           if (next === p.folder) return p;
           changed = true;
-          const { folder: _old, ...rest } = p;
-          void _old;
-          return next ? { ...rest, folder: next, updatedAt: now } : { ...rest, updatedAt: now };
+          return { ...withField(p, "folder", next), updatedAt: now };
         });
         return changed ? { ...s, projects } : s;
       }),
@@ -213,20 +211,23 @@ export function useLibrary() {
     importProjects: (incoming: (Pick<Project, "name" | "styleId" | "locale" | "sources"> & { folder?: string; emoji?: string })[]) =>
       update((s) => {
         const now = Date.now();
-        const added: Project[] = incoming.map((p) => ({
-          id: uid(),
-          name: p.name || "Imported bibliography",
-          styleId: p.styleId || DEFAULT_STYLE,
-          locale: p.locale || "",
-          ...(typeof p.folder === "string" && normalizeFolder(p.folder) ? { folder: normalizeFolder(p.folder) } : {}),
-          ...(typeof p.emoji === "string" && p.emoji ? { emoji: p.emoji.slice(0, 16) } : {}),
-          sources: (p.sources ?? []).map((src) => {
-            const id = uid();
-            return { ...src, id, csl: { ...src.csl, id } };
-          }),
-          createdAt: now,
-          updatedAt: now,
-        }));
+        const added: Project[] = incoming.map((p) => {
+          const folder = typeof p.folder === "string" ? normalizeFolder(p.folder) : "";
+          return {
+            id: uid(),
+            name: p.name || "Imported bibliography",
+            styleId: p.styleId || DEFAULT_STYLE,
+            locale: p.locale || "",
+            ...(folder ? { folder } : {}),
+            ...(typeof p.emoji === "string" && p.emoji ? { emoji: p.emoji.slice(0, 16) } : {}),
+            sources: (p.sources ?? []).map((src) => {
+              const id = uid();
+              return { ...src, id, csl: { ...src.csl, id } };
+            }),
+            createdAt: now,
+            updatedAt: now,
+          };
+        });
         if (!added.length) return s;
         // Drop the untouched starter project so a restore doesn't leave an empty one behind.
         const kept = s.projects.filter((p) => !(p.sources.length === 0 && s.projects.length === 1 && p.name === "My bibliography"));
@@ -257,8 +258,10 @@ export function useLibrary() {
         ...p,
         sources: p.sources.map((s) => (s.id === csl.id ? { ...s, csl, updatedAt: Date.now() } : s)),
       })),
-    removeItems: (ids: string[]) =>
-      updateProject((p) => ({ ...p, sources: p.sources.filter((s) => !ids.includes(s.id)) })),
+    removeItems: (ids: string[]) => {
+      const gone = new Set(ids);
+      updateProject((p) => ({ ...p, sources: p.sources.filter((s) => !gone.has(s.id)) }));
+    },
     /** Moves (or copies) sources from the current project into another one. */
     transferItems: (ids: string[], target: string | { newName: string }, keepCopy = false) =>
       update((s0) => {
@@ -273,7 +276,8 @@ export function useLibrary() {
         const from = s.projects.find((p) => p.id === s.currentId);
         if (!from || targetId === from.id) return s;
         const now = Date.now();
-        const moving = from.sources.filter((x) => ids.includes(x.id));
+        const picked = new Set(ids);
+        const moving = from.sources.filter((x) => picked.has(x.id));
         return {
           ...s,
           projects: s.projects.map((p) => {
@@ -283,9 +287,10 @@ export function useLibrary() {
                 const id = keepCopy ? uid() : x.id;
                 return { ...x, id, csl: { ...x.csl, id }, updatedAt: now };
               });
-              return { ...p, sources: [...p.sources, ...incoming.filter((x) => !p.sources.some((y) => y.id === x.id))], updatedAt: now };
+              const have = new Set(p.sources.map((y) => y.id));
+              return { ...p, sources: [...p.sources, ...incoming.filter((x) => !have.has(x.id))], updatedAt: now };
             }
-            if (p.id === from.id && !keepCopy) return { ...p, sources: p.sources.filter((x) => !ids.includes(x.id)), updatedAt: now };
+            if (p.id === from.id && !keepCopy) return { ...p, sources: p.sources.filter((x) => !picked.has(x.id)), updatedAt: now };
             return p;
           }),
         };
@@ -301,7 +306,10 @@ export function useLibrary() {
         return { ...p, sources };
       }),
     restoreItems: (sources: Source[]) =>
-      updateProject((p) => ({ ...p, sources: [...p.sources, ...sources.filter((s) => !p.sources.some((x) => x.id === s.id))] })),
+      updateProject((p) => {
+        const have = new Set(p.sources.map((x) => x.id));
+        return { ...p, sources: [...p.sources, ...sources.filter((s) => !have.has(s.id))] };
+      }),
   };
   return api;
 }
