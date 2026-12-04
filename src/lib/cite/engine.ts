@@ -423,17 +423,19 @@ export class CiteEngine {
   private pre = new Map<string, Preformatted>();
   private badItems = new Map<string, string>();
   private bibCache: BibliographyResult | null = null;
+  /** Numeric styles number their citations; fixed per style, so worked out once. */
+  private readonly isNumeric: boolean;
 
-  private constructor(styleId: string, xml: string, lang: string, forceLang: boolean, locales: Map<string, string>, opts: CiteEngineOptions) {
+  private constructor(styleId: string, xml: string, info: StyleInfo, lang: string, forceLang: boolean, locales: Map<string, string>, opts: CiteEngineOptions) {
     this.styleId = styleId;
     this.xml = xml;
-    const info = styleInfo(xml);
     this.info = { ...info, id: styleId, ...(info.title ? {} : { title: styleId }) };
     this.lang = lang;
     this.forceLang = forceLang;
     this.locales = locales;
     this.format = opts.format ?? "html";
     this.transformTitles = opts.transformTitles ?? true;
+    this.isNumeric = info.format === "numeric" || /<text\b[^>]*variable="citation-number"/.test(/<citation\b[\s\S]*?<\/citation>/.exec(xml)?.[0] ?? "");
     this.sys = {
       retrieveLocale: (l: string) => this.localeFor(l),
       retrieveItem: (id: string) => this.items.get(String(id)) as CslItem,
@@ -462,7 +464,7 @@ export class CiteEngine {
       }),
     );
     if (!locales.has("en-US")) throw new Error("Couldn't load the en-US locale");
-    return new CiteEngine(styleId, xml, effective, !!lang || !!STYLE_LOCALE[styleId], locales, opts);
+    return new CiteEngine(styleId, xml, info, effective, !!lang || !!STYLE_LOCALE[styleId], locales, opts);
   }
 
   private localeFor(l: string): string {
@@ -473,7 +475,6 @@ export class CiteEngine {
     return this.locales.get("en-US")!;
   }
 
-  /** True when the style renders an empty bibliography entry for this item. */
   /** Whether the style leaves this item out of the bibliography. Pass one probe engine for a whole pass. */
   private printsNothing(id: string, probe: CslEngine = this.newEngine()): boolean {
     try {
@@ -565,14 +566,6 @@ export class CiteEngine {
     }
   }
 
-  private get isNumeric(): boolean {
-    return this.info.format === "numeric" || /<text\b[^>]*variable="citation-number"/.test(this.citationLayoutXml());
-  }
-
-  private citationLayoutXml(): string {
-    return /<citation\b[\s\S]*?<\/citation>/.exec(this.xml)?.[0] ?? "";
-  }
-
   /** Bibliography title per manual (APA "References", MLA "Works Cited", …) or the locale term. */
   bibliographyTitle(): string {
     const known = BIB_TITLES[this.styleId];
@@ -631,11 +624,14 @@ export class CiteEngine {
         rendered.push({ id: p.id, html: numberedLike(sample, n, p.html), text: numberedLikeText(rendered[0]?.text ?? "", n, p.text) });
       }
     } else {
+      // Sort keys computed once per entry rather than once per comparison.
+      const keys = rendered.map((r) => sortKey(r.text));
       for (const p of pre) {
         const key = sortKey(p.text);
-        let at = rendered.findIndex((r) => sortKey(r.text).localeCompare(key, this.lang, { sensitivity: "base" }) > 0);
+        let at = keys.findIndex((k) => k.localeCompare(key, this.lang, { sensitivity: "base" }) > 0);
         if (at < 0) at = rendered.length;
         rendered.splice(at, 0, { id: p.id, html: p.html, text: p.text });
+        keys.splice(at, 0, key);
       }
     }
     entries.push(...rendered);
